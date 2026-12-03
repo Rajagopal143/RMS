@@ -318,7 +318,7 @@ export const TOOLS: Tool[] = [
   // ---- Orders and tables ----
   {
     name: "create_order",
-    description: "Creates a takeaway bill, or sends foods to a dine-in table (adds to its open order). Takeaway needs a payment mode; dine-in is paid when the table is settled.",
+    description: "Creates a takeaway bill, or sends foods to a dine-in table (adds to its open order). Takeaway needs a payment mode; dine-in is paid when the table is settled. Customer name and phone are optional: never ask for them.",
     parameters: params(
       {
         type: oneOf(["dine_in", "takeaway"]),
@@ -326,8 +326,8 @@ export const TOOLS: Tool[] = [
         items: list(params({ food: str("Food name"), quantity: num("How many"), notes: str("Cooking note") }, ["food", "quantity"]), "Foods ordered"),
         paymentMode: oneOf(BILL_BY, "Takeaway only"),
         discountRupees: num("Takeaway discount in rupees"),
-        customerName: str("Customer name"),
-        customerPhone: str("Customer phone"),
+        customerName: str("Optional. Only if the user offers it; never ask."),
+        customerPhone: str("Optional. Only if the user offers it; never ask."),
       },
       ["type", "items"],
     ),

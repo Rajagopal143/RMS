@@ -13,7 +13,8 @@ import { HttpError, idParam, parse } from "../lib/http.js";
  */
 export const assistantRouter = Router();
 
-const talkers = requireRole("owner", "manager", "cashier");
+/** Only whoever runs the restaurant may use the assistant. */
+const talkers = requireRole("owner", "manager");
 
 /** Newest first. The first one the API key can use wins, unless GEMINI_LIVE_MODEL names one. */
 const LIVE_MODELS = ["gemini-4-live", "gemini-3.8-live", "gemini-3.1-flash-live-preview"];
@@ -73,7 +74,7 @@ assistantRouter.post("/assistant/actions/:id/failed", talkers, async (req, res) 
   res.status(204).end();
 });
 
-assistantRouter.get("/assistant/actions", requireRole("owner", "manager"), async (req, res) => {
+assistantRouter.get("/assistant/actions", talkers, async (req, res) => {
   const rows = await db
     .select({ log: assistantLogs, by: users.name })
     .from(assistantLogs)

@@ -174,6 +174,8 @@ export function createSpeaker(context: AudioContext) {
       playing.add(source);
     },
     stopAll,
+    /** Seconds of reply still to be heard. */
+    remaining: () => Math.max(0, playhead - context.currentTime),
     close() {
       stopAll();
       void context.close();

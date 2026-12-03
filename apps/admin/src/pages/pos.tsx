@@ -49,6 +49,8 @@ export function PosPage() {
   const [tableId, setTableId] = useState<number | null>(Number(params.get("table")) || null);
   const [customerName, setCustomerName] = useState("");
   const [customerPhone, setCustomerPhone] = useState("");
+  /** The phone box only appears when asked for: most bills don't need a number. */
+  const [askPhone, setAskPhone] = useState(false);
   const [discount, setDiscount] = useState("");
   const [paymentMode, setPaymentMode] = useState<PaymentMode>("cash");
   const [cashPart, setCashPart] = useState("");
@@ -118,6 +120,7 @@ export function PosPage() {
     if (params.has("table")) setParams({}, { replace: true });
     setCustomerName("");
     setCustomerPhone("");
+    setAskPhone(false);
     setDiscount("");
     setNoteFor(null);
   }
@@ -337,10 +340,24 @@ export function PosPage() {
                 ))}
               </NativeSelect>
               ))}
-            <Input placeholder="Customer name" value={customerName} onChange={(e) => setCustomerName(e.target.value)} aria-label="Customer name" />
-            {type !== "dine_in" && (
-              <Input placeholder="Phone" value={customerPhone} onChange={(e) => setCustomerPhone(e.target.value)} aria-label="Phone" />
-            )}
+            {/* autoComplete off: browsers would otherwise fill in the cashier's own details. */}
+            <Input placeholder="Name (optional)" autoComplete="off" value={customerName} onChange={(e) => setCustomerName(e.target.value)} aria-label="Customer name, optional" />
+            {type !== "dine_in" &&
+              (askPhone ? (
+                <Input
+                  type="tel"
+                  placeholder="Phone (optional)"
+                  autoComplete="off"
+                  autoFocus
+                  value={customerPhone}
+                  onChange={(e) => setCustomerPhone(e.target.value)}
+                  aria-label="Customer phone, optional"
+                />
+              ) : (
+                <button type="button" className="justify-self-start text-sm text-muted-foreground underline-offset-4 hover:text-foreground hover:underline" onClick={() => setAskPhone(true)}>
+                  + Add phone (optional)
+                </button>
+              ))}
           </div>
 
           <hr className="ticket-rule my-3" />

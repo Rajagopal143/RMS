@@ -231,7 +231,8 @@ function BootstrapGate() {
       ) : (
         <Outlet />
       )}
-      {data.features.assistant && user && ["owner", "manager", "cashier"].includes(user.role) && <VoiceAssistant />}
+      {/* The voice assistant is for whoever runs the restaurant, not for cashiers or floor staff. */}
+      {data.features.assistant && user && ["owner", "manager"].includes(user.role) && <VoiceAssistant />}
     </>
   );
 }
