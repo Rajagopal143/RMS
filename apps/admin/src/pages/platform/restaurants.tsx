@@ -10,6 +10,7 @@ import { cn } from "@workspace/ui/lib/utils";
 import { api, formatMoney, type Plan, type RestaurantSummary, type Subscription } from "@workspace/shared";
 import { useApi } from "../../lib/hooks";
 import { ErrorNote, FormField, PageHeader } from "../../components/bits";
+import { FeaturesDialog } from "./features";
 
 interface Stats {
   restaurants: number;
@@ -32,6 +33,7 @@ export function RestaurantsPage() {
   const { data: stats, reload: reloadStats } = useApi<Stats>("/platform/stats");
   const [creating, setCreating] = useState<typeof blank | null>(null);
   const [selected, setSelected] = useState<RestaurantSummary | null>(null);
+  const [featuresFor, setFeaturesFor] = useState<RestaurantSummary | null>(null);
   const [busy, setBusy] = useState(false);
 
   const refresh = async () => {
@@ -122,7 +124,10 @@ export function RestaurantsPage() {
                       <span className="rounded-full bg-chili/10 px-2 py-0.5 text-xs font-semibold text-chili">Expired</span>
                     )}
                   </TableCell>
-                  <TableCell className="text-right">
+                  <TableCell className="whitespace-nowrap text-right">
+                    <Button size="sm" variant="ghost" onClick={() => setFeaturesFor(r)}>
+                      Features & data
+                    </Button>
                     <Button size="sm" variant="outline" onClick={() => setSelected(r)}>
                       Manage
                     </Button>
@@ -195,6 +200,7 @@ export function RestaurantsPage() {
         </DialogContent>
       </Dialog>
 
+      {featuresFor && <FeaturesDialog restaurant={featuresFor} onClose={() => setFeaturesFor(null)} />}
       {selected && <ManageDialog restaurant={selected} plans={activePlans} onClose={() => setSelected(null)} onChanged={refresh} />}
     </div>
   );

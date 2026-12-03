@@ -11,7 +11,8 @@
     "typescript": "5.9.3"
   },
   "exports": {
-    ".": "./src/index.ts"
+    ".": "./src/index.ts",
+    "./features": "./src/features.ts"
   },
   "types": "./src/index.ts",
   "main": "./src/index.ts"

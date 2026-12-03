@@ -20,19 +20,52 @@ assigned one or more categories, and each cook's screen shows only their own foo
 
 ## How a meal flows through it
 
-1. **The order.** A cashier makes a bill (dine-in, takeaway or delivery), or a waiter picks a
+1. **The order.** A cashier makes a bill (dine-in or takeaway), or a waiter picks a
    table on their phone and sends foods to the kitchen. A table's order stays open, so later
    rounds join the same bill.
 2. **The kitchen.** Each food appears only for cooks assigned to its category, oldest bill
    first. A cook taps **Start**, then **Done**. Kitchen printers print a KOT with just the
    foods for the categories they cover.
-3. **Handover.** Cooked takeaway and delivery goes to **packing**, which checks the items off
+3. **Handover.** Cooked takeaway goes to **packing**, which checks the items off
    and hands the order over. Table food goes back to the **waiter**, who is alerted the moment
    it's ready and serves it.
-4. **The bill.** Takeaway and delivery are paid when the bill is made. A table is settled from
+4. **The bill.** Takeaway is paid when the bill is made. A table is settled from
    **Tables**: pick the payment mode, apply a discount, print the bill, and the table is free.
 
 Everyone's screens update live, with a chime and a notification for new and ready food.
+
+## Attendance, salaries and profit
+
+- **Attendance:** staff tap **Check in** and **Check out** on their phone (or on the admin app),
+  and the owner or manager can mark anyone present, half day, absent or on paid leave.
+- **Salaries:** set each person's pay per month or per day worked. A monthly salary loses one
+  day's pay per absence and half a day's per half day (unmarked days are paid). A daily wage pays
+  for days present, half for half days. Add a bonus or deduct an advance when paying.
+- **Paid salaries are expenses.** Marking a salary paid files a "Salary" expense dated inside the
+  month it was earned. Undo it on the same screen if it was a mistake.
+- **Sales report → Monthly profit** shows sales, expenses, salaries paid and still to pay, and
+  profit for each month.
+
+## Feature switches and data limits
+
+As platform owner, open **Restaurants → Features & data** to switch any feature on or off for a
+restaurant, see how many database rows each one holds, cap it with a row limit, or delete its
+data (you type the restaurant's name to confirm; it can't be undone). A feature at its limit
+refuses new records until you raise the limit or delete data. Nothing is deleted automatically.
+
+## Voice assistant
+
+**Talk to RMS** (bottom right of the admin app) holds a spoken conversation using the Gemini Live
+API: it takes orders, adds expenses, foods, tables, staff and attendance, pays salaries, and
+answers questions about sales and profit. It asks for anything that's missing. Nothing changes
+without confirmation: simple changes by saying yes; money, logins and deletions only by tapping
+**Confirm**. Passwords are typed on screen, never spoken.
+
+To turn it on, give the API a [Gemini API key](https://aistudio.google.com/apikey): set
+`GEMINI_API_KEY` in `/opt/rms/.env` on the server (then run `deploy.sh` again), or in
+`apps/backend/.env` locally. The key stays on the server; the app gets a short-lived token.
+`GEMINI_LIVE_MODEL` overrides the model. Audio, and the restaurant data the assistant looks up,
+are sent to Google. The microphone needs `https` (or `localhost`).
 
 ## Running it locally
 

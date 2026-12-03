@@ -7,11 +7,13 @@ import {
   setUnauthorizedHandler,
   type Category,
   type DiningTable,
+  type FeatureKey,
   type MenuItem,
   type Printer,
   type Restaurant,
   type SessionUser,
 } from "@workspace/shared";
+import { useDataChanged } from "./hooks";
 
 interface SessionState {
   user: SessionUser | null;
@@ -61,6 +63,8 @@ export function useSession() {
 
 export interface Bootstrap {
   restaurant: Restaurant;
+  /** Which features the platform owner has switched on. */
+  features: Record<FeatureKey, boolean>;
   subscription: { endsAt: string; planName: string | null; maxStaff: number | null } | null;
   categories: Category[];
   menuItems: MenuItem[];
@@ -91,8 +95,12 @@ export function BootstrapProvider({ children }: { children: ReactNode }) {
   useEffect(() => {
     void reload();
   }, [reload]);
+  useDataChanged(reload);
   return <BootstrapContext.Provider value={{ data, error, reload }}>{children}</BootstrapContext.Provider>;
 }
+
+/** Null outside the restaurant pages (the platform console has no restaurant). */
+export const useOptionalBootstrap = () => useContext(BootstrapContext);
 
 export function useBootstrap() {
   const ctx = useContext(BootstrapContext);

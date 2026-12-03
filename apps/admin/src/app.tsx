@@ -12,6 +12,7 @@ import { StaffPage } from "./pages/staff";
 import { SettingsPage } from "./pages/settings";
 import { ExpensesPage } from "./pages/expenses";
 import { TablesPage } from "./pages/tables";
+import { PayrollPage } from "./pages/payroll";
 import { RestaurantsPage } from "./pages/platform/restaurants";
 import { PlansPage } from "./pages/platform/plans";
 import type { Role } from "@workspace/shared";
@@ -55,6 +56,7 @@ function Routed() {
           <Route path="/tables" element={<TablesPage />} />
           <Route path="/orders" element={<OrdersPage />} />
           <Route path="/expenses" element={<ExpensesPage />} />
+          <Route path="/payroll" element={<PayrollPage />} />
           <Route element={<Guard roles={["owner", "manager"]} />}>
             <Route path="/dashboard" element={<DashboardPage />} />
             <Route path="/menu" element={<MenuPage />} />

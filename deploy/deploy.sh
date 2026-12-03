@@ -86,10 +86,35 @@ JWT_SECRET=$(openssl rand -hex 32)
 SUPERADMIN_EMAIL=${ADMIN_EMAIL:-admin@rms.local}
 SUPERADMIN_PASSWORD=$(openssl rand -hex 8)
 TZ=Asia/Kolkata
+# Voice assistant: put a Gemini API key here, then run deploy.sh again.
+# GEMINI_API_KEY=
 ENV
   )
 fi
 get_env() { grep "^$1=" "$ENV_FILE" | head -1 | cut -d= -f2-; }
+
+IP="$(curl -fsS --max-time 8 https://checkip.amazonaws.com 2>/dev/null | tr -d '[:space:]' || true)"
+
+# Checked before anything is built or changed, so a missing record can't leave the site half switched.
+points_here() { [ "$(getent ahostsv4 "$1" 2>/dev/null | awk 'NR==1{print $1}')" = "$IP" ]; }
+if [ -n "$DOMAIN" ]; then
+  say "Checking DNS for $DOMAIN (this server is $IP)"
+  missing=0
+  for name in "$ADMIN_NAME" "$WORKER_NAME"; do
+    if points_here "$name"; then echo "  ok      $name"; else echo "  MISSING $name (needs an A record for $IP)"; missing=1; fi
+  done
+  if [ "$missing" = 1 ] && [ "$FORCE" = 0 ]; then
+    echo; echo "Add the records above at your domain provider, wait a few minutes, then run this again. Nothing was changed."
+    echo "(Certificates can only be issued once the names point here. Use --force to try anyway.)"
+    exit 1
+  fi
+  if points_here "$API_NAME" || [ "$FORCE" = 1 ]; then
+    echo "  ok      $API_NAME"
+  else
+    echo "  skipped $API_NAME (no A record yet): the apps keep using /api on their own domain. Add it and run again."
+    API_NAME=""
+  fi
+fi
 
 say "Setting up the database"
 sudo systemctl enable --now postgresql >/dev/null 2>&1
@@ -209,6 +234,9 @@ server {
     root $WEB_DIR/worker;
     include snippets/rms-site.conf;
 }
+NGINX
+    if [ -n "$API_NAME" ]; then
+      sudo tee -a /etc/nginx/sites-available/rms >/dev/null <<NGINX
 server {
     listen 80;
     listen [::]:80;
@@ -216,6 +244,7 @@ server {
     include snippets/rms-api.conf;
 }
 NGINX
+    fi
   else
     sudo tee /etc/nginx/sites-available/rms >/dev/null <<NGINX
 server {
@@ -268,6 +297,9 @@ server {
     root $WEB_DIR/worker;
     include snippets/rms-site.conf;
 }
+NGINX
+  if [ -n "$API_NAME" ]; then
+    sudo tee -a /etc/nginx/sites-available/rms >/dev/null <<NGINX
 server {
     listen 443 ssl http2;
     listen [::]:443 ssl http2;
@@ -279,6 +311,7 @@ server {
     include snippets/rms-api.conf;
 }
 NGINX
+  fi
 }
 
 reload_nginx() { sudo nginx -t >/dev/null && sudo systemctl reload nginx; }
@@ -287,26 +320,16 @@ say "Setting up the web server (nginx)"
 write_snippet
 sudo rm -f /etc/nginx/sites-enabled/default
 sudo ln -sf /etc/nginx/sites-available/rms /etc/nginx/sites-enabled/rms
-IP="$(curl -fsS --max-time 8 https://checkip.amazonaws.com 2>/dev/null | tr -d '[:space:]' || true)"
-
 if [ -n "$DOMAIN" ]; then
-  say "Checking that $ADMIN_NAME, $WORKER_NAME and $API_NAME point at this server ($IP)"
-  missing=0
-  for name in "$ADMIN_NAME" "$WORKER_NAME" "$API_NAME"; do
-    got="$(getent ahostsv4 "$name" 2>/dev/null | awk 'NR==1{print $1}')"
-    if [ "$got" = "$IP" ]; then echo "  ok      $name -> $got"; else echo "  MISSING $name -> ${got:-nothing yet} (needs an A record for $IP)"; missing=1; fi
-  done
-  if [ "$missing" = 1 ] && [ "$FORCE" = 0 ]; then
-    write_http_site; sudo systemctl enable --now nginx >/dev/null 2>&1; reload_nginx
-    echo; echo "Add the records above at your domain provider, wait a few minutes, then run this again."
-    echo "(Certificates can only be issued once the names point here. Use --force to try anyway.)"
-    exit 1
-  fi
-  write_http_site; sudo systemctl enable --now nginx >/dev/null 2>&1; reload_nginx
+  # Plain http only for the very first certificate: a site already on https stays on it throughout.
+  sudo test -f "/etc/letsencrypt/live/$ADMIN_NAME/fullchain.pem" || write_http_site
+  sudo systemctl enable --now nginx >/dev/null 2>&1; reload_nginx
   say "Getting the https certificate"
   contact=(--register-unsafely-without-email)
   [ -n "$CERT_EMAIL" ] && contact=(-m "$CERT_EMAIL")
-  sudo certbot certonly --webroot -w /var/www/certbot -d "$ADMIN_NAME" -d "$WORKER_NAME" -d "$API_NAME" \
+  names=(-d "$ADMIN_NAME" -d "$WORKER_NAME")
+  [ -n "$API_NAME" ] && names+=(-d "$API_NAME")
+  sudo certbot certonly --webroot -w /var/www/certbot "${names[@]}" \
     --non-interactive --agree-tos "${contact[@]}" --keep-until-expiring --expand
   sudo mkdir -p /etc/letsencrypt/renewal-hooks/deploy
   printf '#!/bin/sh\nsystemctl reload nginx\n' | sudo tee /etc/letsencrypt/renewal-hooks/deploy/reload-nginx.sh >/dev/null
@@ -326,7 +349,7 @@ say "Done"
 if [ -n "$DOMAIN" ]; then
   echo "  Admin and billing:         https://$ADMIN_NAME"
   echo "  Waiters, kitchen, packing: https://$WORKER_NAME"
-  echo "  API:                       https://$API_NAME"
+  if [ -n "$API_NAME" ]; then echo "  API:                       https://$API_NAME"; fi
 else
   echo "  Admin and billing:         http://$IP"
   echo "  Waiters, kitchen, packing: http://$IP:8080"

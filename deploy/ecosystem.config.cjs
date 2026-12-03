@@ -33,7 +33,16 @@ module.exports = {
       cwd: path.join(root, "apps/backend"),
       script: "./node_modules/.bin/tsx",
       args: "src/index.ts",
-      env: { NODE_ENV: "production", PORT: "3001", DATABASE_URL: env.DATABASE_URL, JWT_SECRET: env.JWT_SECRET, TZ: env.TZ || "Asia/Kolkata" },
+      env: {
+        NODE_ENV: "production",
+        PORT: "3001",
+        DATABASE_URL: env.DATABASE_URL,
+        JWT_SECRET: env.JWT_SECRET,
+        TZ: env.TZ || "Asia/Kolkata",
+        // The voice assistant is off until a key is added to .env.
+        GEMINI_API_KEY: env.GEMINI_API_KEY || "",
+        GEMINI_LIVE_MODEL: env.GEMINI_LIVE_MODEL || "",
+      },
     },
     {
       ...common,

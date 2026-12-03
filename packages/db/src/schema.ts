@@ -22,6 +22,8 @@ export const orderStatusEnum = pgEnum("order_status", ["placed", "cooking", "pac
 export const itemStatusEnum = pgEnum("item_status", ["pending", "cooking", "done", "served"]);
 export const printerConnectionEnum = pgEnum("printer_connection", ["usb", "network", "bluetooth"]);
 export const printerPurposeEnum = pgEnum("printer_purpose", ["kot", "bill"]);
+export const payTypeEnum = pgEnum("pay_type", ["monthly", "daily"]);
+export const attendanceStatusEnum = pgEnum("attendance_status", ["present", "half", "absent", "leave"]);
 
 const createdAt = () => timestamp("created_at", { withTimezone: true }).defaultNow().notNull();
 
@@ -79,6 +81,10 @@ export const users = pgTable("users", {
   /** For cooks: the food categories they cook. Orders show them only these foods. */
   categoryIds: integer("category_ids").array().notNull().default([]),
   isActive: boolean("is_active").notNull().default(true),
+  /** How salary is worked out; null until the owner sets it. */
+  payType: payTypeEnum("pay_type"),
+  /** In paise: per month for "monthly", per day for "daily". */
+  payRate: integer("pay_rate").notNull().default(0),
   createdAt: createdAt(),
 });
 
@@ -252,4 +258,98 @@ export const expenses = pgTable(
     createdAt: createdAt(),
   },
   (t) => [index("expenses_restaurant_date_idx").on(t.restaurantId, t.spentOn)],
+);
+
+// ---- Payroll: attendance and salaries ----
+
+/** One row per staff member per day. */
+export const attendance = pgTable(
+  "attendance",
+  {
+    id: serial("id").primaryKey(),
+    restaurantId: integer("restaurant_id")
+      .notNull()
+      .references(() => restaurants.id, { onDelete: "cascade" }),
+    userId: integer("user_id")
+      .notNull()
+      .references(() => users.id, { onDelete: "cascade" }),
+    day: date("day", { mode: "string" }).notNull(),
+    status: attendanceStatusEnum("status").notNull().default("present"),
+    checkInAt: timestamp("check_in_at", { withTimezone: true }),
+    checkOutAt: timestamp("check_out_at", { withTimezone: true }),
+    note: text("note"),
+    markedBy: integer("marked_by").references(() => users.id, { onDelete: "set null" }),
+    createdAt: createdAt(),
+  },
+  (t) => [uniqueIndex("attendance_user_day_idx").on(t.userId, t.day), index("attendance_restaurant_day_idx").on(t.restaurantId, t.day)],
+);
+
+/** A salary that has been paid, with the attendance it was calculated from. Its amount is also an expense. */
+export const salaryPayments = pgTable(
+  "salary_payments",
+  {
+    id: serial("id").primaryKey(),
+    restaurantId: integer("restaurant_id")
+      .notNull()
+      .references(() => restaurants.id, { onDelete: "cascade" }),
+    userId: integer("user_id")
+      .notNull()
+      .references(() => users.id, { onDelete: "cascade" }),
+    /** "YYYY-MM": the month the salary is for. */
+    month: text("month").notNull(),
+    payType: payTypeEnum("pay_type").notNull(),
+    payRate: integer("pay_rate").notNull(),
+    presentDays: integer("present_days").notNull().default(0),
+    halfDays: integer("half_days").notNull().default(0),
+    absentDays: integer("absent_days").notNull().default(0),
+    leaveDays: integer("leave_days").notNull().default(0),
+    /** All in paise. */
+    gross: integer("gross").notNull(),
+    bonus: integer("bonus").notNull().default(0),
+    deduction: integer("deduction").notNull().default(0),
+    net: integer("net").notNull(),
+    note: text("note"),
+    paymentMode: text("payment_mode").notNull(),
+    expenseId: integer("expense_id").references(() => expenses.id, { onDelete: "set null" }),
+    paidBy: integer("paid_by").references(() => users.id, { onDelete: "set null" }),
+    paidAt: createdAt(),
+  },
+  (t) => [uniqueIndex("salary_payments_user_month_idx").on(t.userId, t.month), index("salary_payments_restaurant_month_idx").on(t.restaurantId, t.month)],
+);
+
+// ---- Platform controls: features per restaurant ----
+
+/** Platform owner's switch and row limit for one feature of one restaurant. No row means on, unlimited. */
+export const restaurantFeatures = pgTable(
+  "restaurant_features",
+  {
+    id: serial("id").primaryKey(),
+    restaurantId: integer("restaurant_id")
+      .notNull()
+      .references(() => restaurants.id, { onDelete: "cascade" }),
+    feature: text("feature").notNull(),
+    enabled: boolean("enabled").notNull().default(true),
+    /** Most database rows this feature may hold; null for no limit. */
+    rowLimit: integer("row_limit"),
+    lastResetAt: timestamp("last_reset_at", { withTimezone: true }),
+    lastResetRows: integer("last_reset_rows"),
+  },
+  (t) => [uniqueIndex("restaurant_features_idx").on(t.restaurantId, t.feature)],
+);
+
+/** What the voice assistant did, one row per action. */
+export const assistantLogs = pgTable(
+  "assistant_logs",
+  {
+    id: serial("id").primaryKey(),
+    restaurantId: integer("restaurant_id")
+      .notNull()
+      .references(() => restaurants.id, { onDelete: "cascade" }),
+    userId: integer("user_id").references(() => users.id, { onDelete: "set null" }),
+    action: text("action").notNull(),
+    summary: text("summary"),
+    ok: boolean("ok").notNull().default(true),
+    createdAt: createdAt(),
+  },
+  (t) => [index("assistant_logs_restaurant_idx").on(t.restaurantId, t.createdAt)],
 );

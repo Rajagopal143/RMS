@@ -1,4 +1,6 @@
 import { useEffect, useState, type ReactNode } from "react";
+import { toast } from "sonner";
+import { api, type AttendanceRecord } from "@workspace/shared";
 import { BellOff, BellRing, LogOut } from "lucide-react";
 import { enableAlerts, notificationBlocker } from "./alerts";
 import type { Workspace } from "./app";
@@ -10,6 +12,46 @@ export function useNow(intervalMs = 30_000) {
     return () => clearInterval(t);
   }, [intervalMs]);
   return now;
+}
+
+/** Check in and out for today's attendance. Hidden when attendance is switched off for the restaurant. */
+function Attendance() {
+  // undefined: still loading, or not available.
+  const [record, setRecord] = useState<AttendanceRecord | null | undefined>(undefined);
+  const [busy, setBusy] = useState(false);
+
+  useEffect(() => {
+    api<AttendanceRecord | null>("/attendance/me")
+      .then(setRecord)
+      .catch(() => setRecord(undefined));
+  }, []);
+
+  if (record === undefined) return null;
+  const action = !record?.checkInAt ? "in" : !record.checkOutAt ? "out" : null;
+  if (!action) return <span className="text-white/60">Checked out</span>;
+
+  async function check() {
+    if (action === "out" && !confirm("Check out for today?")) return;
+    setBusy(true);
+    try {
+      setRecord(await api<AttendanceRecord>(`/attendance/check-${action}`, { method: "POST" }));
+      toast.success(action === "in" ? "Checked in. Have a good shift." : "Checked out. See you.");
+    } catch (e) {
+      toast.error((e as Error).message);
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  return (
+    <button
+      onClick={check}
+      disabled={busy}
+      className={`rounded-full px-3 py-1.5 ${action === "in" ? "bg-basil font-semibold text-white" : "bg-white/10"}`}
+    >
+      {action === "in" ? "Check in" : "Check out"}
+    </button>
+  );
 }
 
 export function Topbar({
@@ -39,6 +81,7 @@ export function Topbar({
       </div>
       {switcher}
       <div className="ml-auto flex items-center gap-3 text-sm sm:gap-4">
+        {ws.user.role !== "owner" && <Attendance />}
         <span className="inline-flex items-center gap-1.5 text-white/70">
           <span className={`size-2 rounded-full ${live ? "bg-basil" : "animate-pulse bg-chili"}`} />
           {live ? "Live" : "Reconnecting"}

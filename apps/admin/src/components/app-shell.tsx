@@ -3,6 +3,7 @@ import { NavLink, Outlet, useLocation } from "react-router";
 import {
   BarChart3,
   Building2,
+  CalendarCheck,
   ClipboardList,
   CreditCard,
   LayoutGrid,
@@ -20,17 +21,20 @@ import {
 import type { LucideIcon } from "lucide-react";
 import { Sheet, SheetContent, SheetDescription, SheetTitle } from "@workspace/ui/components/sheet";
 import { cn } from "@workspace/ui/lib/utils";
-import { ROLE_LABEL, type Role, type SessionUser } from "@workspace/shared";
-import { useBootstrap, useSession } from "../lib/session";
+import { featureInfo, ROLE_LABEL, type FeatureKey, type Role, type SessionUser } from "@workspace/shared";
+import { useBootstrap, useOptionalBootstrap, useSession } from "../lib/session";
 import { desktop } from "../lib/desktop";
-import { ErrorNote } from "./bits";
+import { EmptyState, ErrorNote } from "./bits";
 import { RealtimeAlerts } from "./realtime-alerts";
+import { VoiceAssistant } from "../assistant/panel";
 
 interface NavItem {
   to: string;
   label: string;
   icon: LucideIcon;
   roles: Role[];
+  /** Hidden when the platform owner switches this feature off. */
+  feature?: FeatureKey;
 }
 
 const NAV: { heading: string; items: NavItem[] }[] = [
@@ -44,19 +48,20 @@ const NAV: { heading: string; items: NavItem[] }[] = [
   {
     heading: "Service",
     items: [
-      { to: "/pos", label: "Billing", icon: ReceiptText, roles: ["owner", "manager", "cashier"] },
-      { to: "/tables", label: "Tables", icon: LayoutGrid, roles: ["owner", "manager", "cashier"] },
-      { to: "/orders", label: "Live orders", icon: ClipboardList, roles: ["owner", "manager", "cashier"] },
-      { to: "/expenses", label: "Expenses", icon: Wallet, roles: ["owner", "manager", "cashier"] },
-      { to: "/dashboard", label: "Sales report", icon: BarChart3, roles: ["owner", "manager"] },
+      { to: "/pos", label: "Billing", icon: ReceiptText, roles: ["owner", "manager", "cashier"], feature: "billing" },
+      { to: "/tables", label: "Tables", icon: LayoutGrid, roles: ["owner", "manager", "cashier"], feature: "tables" },
+      { to: "/orders", label: "Live orders", icon: ClipboardList, roles: ["owner", "manager", "cashier"], feature: "billing" },
+      { to: "/expenses", label: "Expenses", icon: Wallet, roles: ["owner", "manager", "cashier"], feature: "expenses" },
+      { to: "/payroll", label: "Attendance & salaries", icon: CalendarCheck, roles: ["owner", "manager", "cashier"], feature: "payroll" },
+      { to: "/dashboard", label: "Sales report", icon: BarChart3, roles: ["owner", "manager"], feature: "reports" },
     ],
   },
   {
     heading: "Setup",
     items: [
-      { to: "/menu", label: "Menu", icon: UtensilsCrossed, roles: ["owner", "manager"] },
-      { to: "/printers", label: "Printers", icon: Printer, roles: ["owner", "manager"] },
-      { to: "/staff", label: "Staff logins", icon: UsersRound, roles: ["owner", "manager"] },
+      { to: "/menu", label: "Menu", icon: UtensilsCrossed, roles: ["owner", "manager"], feature: "menu" },
+      { to: "/printers", label: "Printers", icon: Printer, roles: ["owner", "manager"], feature: "printers" },
+      { to: "/staff", label: "Staff logins", icon: UsersRound, roles: ["owner", "manager"], feature: "staff" },
       { to: "/settings", label: "Restaurant", icon: Settings, roles: ["owner"] },
     ],
   },
@@ -74,11 +79,12 @@ function readCollapsed() {
 
 /** Sidebar contents, shared by the desktop rail and the phone drawer. */
 function Nav({ user, collapsed, onLogout }: { user: SessionUser; collapsed: boolean; onLogout: () => void }) {
+  const features = useOptionalBootstrap()?.data?.features;
   return (
     <>
       <nav className="flex-1 space-y-5 overflow-y-auto px-3 py-2">
         {NAV.map((group) => {
-          const items = group.items.filter((i) => i.roles.includes(user.role));
+          const items = group.items.filter((i) => i.roles.includes(user.role) && !(i.feature && features?.[i.feature] === false));
           if (items.length === 0) return null;
           return (
             <div key={group.heading}>
@@ -212,12 +218,20 @@ export function AppShell({ restaurant = false }: { restaurant?: boolean }) {
 
 function BootstrapGate() {
   const { data, error } = useBootstrap();
+  const { user } = useSession();
+  const { pathname } = useLocation();
   if (error) return <ErrorNote>{error}</ErrorNote>;
   if (!data) return <p className="text-muted-foreground">Loading restaurant…</p>;
+  const off = NAV.flatMap((g) => g.items).find((i) => i.to === pathname)?.feature;
   return (
     <>
       <RealtimeAlerts />
-      <Outlet />
+      {off && !data.features[off] ? (
+        <EmptyState title={`${featureInfo(off).label} is switched off`}>This part of the app isn't enabled for your restaurant. Contact support to turn it on.</EmptyState>
+      ) : (
+        <Outlet />
+      )}
+      {data.features.assistant && user && ["owner", "manager", "cashier"].includes(user.role) && <VoiceAssistant />}
     </>
   );
 }

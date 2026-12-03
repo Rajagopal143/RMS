@@ -238,3 +238,85 @@ export interface ExpenseSummary {
   byTag: { tagId: number | null; total: number; count: number }[];
   byDay: { day: string; total: number }[];
 }
+
+// ---- Attendance, salaries and profit ----
+
+export type PayType = "monthly" | "daily";
+export type AttendanceStatus = "present" | "half" | "absent" | "leave";
+
+export const ATTENDANCE_LABEL: Record<AttendanceStatus, string> = {
+  present: "Present",
+  half: "Half day",
+  absent: "Absent",
+  leave: "Paid leave",
+};
+
+export interface AttendanceRecord {
+  id: number;
+  userId: number;
+  day: string;
+  status: AttendanceStatus;
+  checkInAt: string | null;
+  checkOutAt: string | null;
+  note: string | null;
+}
+
+export interface AttendanceDayRow {
+  userId: number;
+  name: string;
+  role: Role;
+  record: AttendanceRecord | null;
+}
+
+export interface SalaryPayment {
+  id: number;
+  userId: number;
+  month: string;
+  gross: number;
+  bonus: number;
+  deduction: number;
+  net: number;
+  paymentMode: ExpensePaymentMode;
+  note: string | null;
+  paidAt: string;
+}
+
+export interface SalaryRow {
+  userId: number;
+  name: string;
+  role: Role;
+  isActive: boolean;
+  payType: PayType | null;
+  /** Per month or per day, by payType. */
+  payRate: number;
+  present: number;
+  half: number;
+  absent: number;
+  leave: number;
+  /** Days of the month so far with no attendance marked. */
+  unmarked: number;
+  /** Worked out from attendance; bonus and deductions are added when paying. */
+  gross: number;
+  payment: SalaryPayment | null;
+}
+
+export interface SalarySheet {
+  month: string;
+  daysInMonth: number;
+  rows: SalaryRow[];
+  totals: { paid: number; pending: number };
+}
+
+export interface MonthlyProfit {
+  month: string;
+  orders: number;
+  sales: number;
+  /** All expenses, paid salaries included. */
+  expenses: number;
+  salariesPaid: number;
+  salariesPending: number;
+  profit: number;
+  profitAfterPending: number;
+}
+
+export const monthLabel = (month: string) => new Date(`${month}-01T00:00:00`).toLocaleDateString("en-IN", { month: "long", year: "numeric" });

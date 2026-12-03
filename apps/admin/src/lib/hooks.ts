@@ -24,7 +24,22 @@ export function useApi<T>(path: string | null) {
     void reload();
   }, [reload]);
 
+  useDataChanged(reload);
+
   return { data, error, loading, reload, setData };
+}
+
+const DATA_CHANGED = "rms:data-changed";
+
+/** Tells the open screens to refetch, after something changed data behind their back (the voice assistant). */
+export const announceDataChanged = () => window.dispatchEvent(new Event(DATA_CHANGED));
+
+export function useDataChanged(onChange: () => unknown) {
+  useEffect(() => {
+    const listener = () => void onChange();
+    window.addEventListener(DATA_CHANGED, listener);
+    return () => window.removeEventListener(DATA_CHANGED, listener);
+  }, [onChange]);
 }
 
 /** Calls `onEvent` for every realtime event; returns whether the socket is connected. */

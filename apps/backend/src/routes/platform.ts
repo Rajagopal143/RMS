@@ -2,9 +2,11 @@ import { Router } from "express";
 import bcrypt from "bcryptjs";
 import { and, count, desc, eq, gt, sql } from "drizzle-orm";
 import { z } from "zod";
-import { db, plans, restaurants, subscriptions, users } from "@workspace/db";
+import { db, plans, restaurantFeatures, restaurants, subscriptions, users } from "@workspace/db";
+import { FEATURES, type FeatureKey } from "@workspace/shared/features";
 import { requireAuth, requireRole } from "../lib/auth.js";
-import { idParam, notFound, parse } from "../lib/http.js";
+import { featureStates, resetFeature } from "../lib/features.js";
+import { HttpError, idParam, notFound, parse } from "../lib/http.js";
 
 /** Platform owner (super admin): plans, restaurants and their subscriptions. */
 export const platformRouter = Router();
@@ -186,6 +188,43 @@ platformRouter.post("/subscriptions/:id/cancel", async (req, res) => {
     .returning();
   if (!sub) throw notFound("Subscription");
   res.json(sub);
+});
+
+// ---- Features per restaurant: on/off, row limits and deleting a feature's data ----
+
+const featureKey = z.enum(FEATURES.map((f) => f.key) as [FeatureKey, ...FeatureKey[]]);
+
+async function restaurantById(id: number) {
+  const [r] = await db.select().from(restaurants).where(eq(restaurants.id, id));
+  if (!r) throw notFound("Restaurant");
+  return r;
+}
+
+platformRouter.get("/restaurants/:id/features", async (req, res) => {
+  const r = await restaurantById(idParam(req.params.id));
+  res.json(await featureStates(r.id));
+});
+
+platformRouter.put("/restaurants/:id/features/:key", async (req, res) => {
+  const r = await restaurantById(idParam(req.params.id));
+  const key = parse(featureKey, req.params.key);
+  const body = parse(z.object({ enabled: z.boolean().optional(), rowLimit: z.number().int().min(0).nullable().optional() }), req.body);
+  if (body.enabled === undefined && body.rowLimit === undefined) throw new HttpError(400, "Nothing to change");
+  await db
+    .insert(restaurantFeatures)
+    .values({ restaurantId: r.id, feature: key, ...body })
+    .onConflictDoUpdate({ target: [restaurantFeatures.restaurantId, restaurantFeatures.feature], set: body });
+  res.json(await featureStates(r.id));
+});
+
+/** Deletes a feature's data for good. The restaurant's name must be typed back to confirm. */
+platformRouter.post("/restaurants/:id/features/:key/reset", async (req, res) => {
+  const r = await restaurantById(idParam(req.params.id));
+  const key = parse(featureKey, req.params.key);
+  const { confirm } = parse(z.object({ confirm: z.string() }), req.body);
+  if (confirm.trim() !== r.name.trim()) throw new HttpError(400, "Type the restaurant's name exactly to confirm");
+  const deleted = await resetFeature(r.id, key);
+  res.json({ deleted, features: await featureStates(r.id) });
 });
 
 platformRouter.get("/stats", async (_req, res) => {

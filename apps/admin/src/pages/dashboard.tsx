@@ -1,6 +1,9 @@
 import { useState } from "react";
 import { Input } from "@workspace/ui/components/input";
-import { formatMoney, ORDER_TYPE_LABEL, type OrderType } from "@workspace/shared";
+import { NativeSelect, NativeSelectOption } from "@workspace/ui/components/native-select";
+import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@workspace/ui/components/table";
+import { cn } from "@workspace/ui/lib/utils";
+import { formatMoney, monthLabel, ORDER_TYPE_LABEL, type MonthlyProfit, type OrderType } from "@workspace/shared";
 import { useBootstrap } from "../lib/session";
 import { todayIso, useApi, useRealtime } from "../lib/hooks";
 import { ErrorNote, PageHeader, ColorDot } from "../components/bits";
@@ -17,6 +20,107 @@ interface Summary {
 }
 
 export function DashboardPage() {
+  const [view, setView] = useState<"day" | "month">("day");
+  return (
+    <>
+      <div className="mb-5 inline-flex rounded-lg border bg-card p-1" role="tablist">
+        {(
+          [
+            ["day", "Daily sales"],
+            ["month", "Monthly profit"],
+          ] as const
+        ).map(([key, label]) => (
+          <button
+            key={key}
+            role="tab"
+            aria-selected={view === key}
+            onClick={() => setView(key)}
+            className={cn("rounded-md px-4 py-1.5 text-sm", view === key ? "bg-ink font-medium text-white" : "hover:bg-muted")}
+          >
+            {label}
+          </button>
+        ))}
+      </div>
+      {view === "day" ? <DailyReport /> : <MonthlyReport />}
+    </>
+  );
+}
+
+const signed = (paise: number) => `${paise < 0 ? "−" : ""}${formatMoney(Math.abs(paise))}`;
+
+/** Profit month by month: sales less every expense, paid salaries included. */
+function MonthlyReport() {
+  const [months, setMonths] = useState(6);
+  const { data, error, reload } = useApi<MonthlyProfit[]>(`/reports/monthly?months=${months}`);
+  useRealtime((e) => e.type !== "item.updated" && void reload());
+  const now = data?.[0];
+
+  return (
+    <div className="max-w-5xl">
+      <PageHeader
+        title="Monthly profit"
+        description="Sales less every expense, including salaries you've marked as paid."
+        actions={
+          <NativeSelect value={months} onChange={(e) => setMonths(Number(e.target.value))} aria-label="How many months">
+            {[3, 6, 12].map((n) => (
+              <NativeSelectOption key={n} value={n}>
+                Last {n} months
+              </NativeSelectOption>
+            ))}
+          </NativeSelect>
+        }
+      />
+      {error && <ErrorNote>{error}</ErrorNote>}
+      {now && (
+        <>
+          <h2 className="mb-2 text-lg font-semibold">{monthLabel(now.month)} so far</h2>
+          <div className="grid grid-cols-2 gap-px overflow-hidden rounded-lg border bg-border md:grid-cols-3 [&>*]:bg-card">
+            <Stat label="Sales" value={formatMoney(now.sales)} />
+            <Stat label="Expenses" value={formatMoney(now.expenses)} />
+            <Stat label="Profit" value={signed(now.profit)} />
+            <Stat label="Salaries paid" value={formatMoney(now.salariesPaid)} />
+            <Stat label="Salaries still to pay" value={formatMoney(now.salariesPending)} />
+            <Stat label="Profit after all salaries" value={signed(now.profitAfterPending)} />
+          </div>
+        </>
+      )}
+      {data && (
+        <div className="mt-6 rounded-lg border bg-card">
+          <Table>
+            <TableHeader>
+              <TableRow>
+                <TableHead>Month</TableHead>
+                <TableHead className="text-right">Orders</TableHead>
+                <TableHead className="text-right">Sales</TableHead>
+                <TableHead className="text-right">Expenses</TableHead>
+                <TableHead className="text-right">of which salaries</TableHead>
+                <TableHead className="text-right">Profit</TableHead>
+                <TableHead className="text-right">Unpaid salaries</TableHead>
+                <TableHead className="text-right">Profit after them</TableHead>
+              </TableRow>
+            </TableHeader>
+            <TableBody>
+              {data.map((m) => (
+                <TableRow key={m.month}>
+                  <TableCell className="font-medium">{monthLabel(m.month)}</TableCell>
+                  <TableCell className="tabular text-right">{m.orders}</TableCell>
+                  <TableCell className="tabular text-right">{formatMoney(m.sales)}</TableCell>
+                  <TableCell className="tabular text-right">{formatMoney(m.expenses)}</TableCell>
+                  <TableCell className="tabular text-right text-muted-foreground">{formatMoney(m.salariesPaid)}</TableCell>
+                  <TableCell className={cn("tabular text-right font-semibold", m.profit < 0 ? "text-chili" : "text-basil")}>{signed(m.profit)}</TableCell>
+                  <TableCell className="tabular text-right text-muted-foreground">{formatMoney(m.salariesPending)}</TableCell>
+                  <TableCell className={cn("tabular text-right", m.profitAfterPending < 0 && "text-chili")}>{signed(m.profitAfterPending)}</TableCell>
+                </TableRow>
+              ))}
+            </TableBody>
+          </Table>
+        </div>
+      )}
+    </div>
+  );
+}
+
+function DailyReport() {
   const { data: setup } = useBootstrap();
   const [date, setDate] = useState(todayIso());
   const { data, error, reload } = useApi<Summary>(`/reports/summary?date=${date}`);

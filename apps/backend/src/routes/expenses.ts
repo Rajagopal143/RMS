@@ -1,8 +1,9 @@
 import { Router } from "express";
 import { and, asc, count, desc, eq, gte, lt, lte, ne, sql } from "drizzle-orm";
 import { z } from "zod";
-import { db, expenses, expenseTags, orders, users } from "@workspace/db";
+import { db, expenses, expenseTags, orders, salaryPayments, users } from "@workspace/db";
 import { requireRole, restaurantId } from "../lib/auth.js";
+import { assertRoom } from "../lib/features.js";
 import { HttpError, idParam, notFound, parse } from "../lib/http.js";
 
 /** Expense tracker: restaurant-defined tags and the expenses filed under them. */
@@ -26,6 +27,7 @@ expensesRouter.get("/expense-tags", recorders, async (req, res) => {
 });
 
 expensesRouter.post("/expense-tags", recorders, async (req, res) => {
+  await assertRoom(restaurantId(req), "expenses");
   const [row] = await db
     .insert(expenseTags)
     .values({ ...parse(tagInput, req.body), restaurantId: restaurantId(req) })
@@ -72,6 +74,12 @@ async function assertTag(rid: number, tagId: number | null | undefined) {
   if (!tag) throw new HttpError(400, "That tag doesn't exist");
 }
 
+/** A salary's expense belongs to its payment: changing it here would leave the two disagreeing. */
+async function assertNotSalary(expenseId: number) {
+  const [payment] = await db.select({ id: salaryPayments.id }).from(salaryPayments).where(eq(salaryPayments.expenseId, expenseId));
+  if (payment) throw new HttpError(409, "This is a salary payment. Undo it on the Attendance & salaries page.");
+}
+
 const rangeQuery = z.object({ from: isoDate, to: isoDate, tagId: z.coerce.number().int().optional() });
 
 const pageQuery = rangeQuery.extend({
@@ -115,6 +123,7 @@ expensesRouter.post("/expenses", recorders, async (req, res) => {
   const rid = restaurantId(req);
   const body = parse(expenseInput, req.body);
   await assertTag(rid, body.tagId);
+  await assertRoom(rid, "expenses");
   const [row] = await db
     .insert(expenses)
     .values({ ...body, restaurantId: rid, createdBy: req.user!.id })
@@ -126,6 +135,7 @@ expensesRouter.patch("/expenses/:id", managers, async (req, res) => {
   const rid = restaurantId(req);
   const body = parse(expenseInput.partial(), req.body);
   await assertTag(rid, body.tagId);
+  await assertNotSalary(idParam(req.params.id));
   const [row] = await db
     .update(expenses)
     .set(body)
@@ -136,6 +146,7 @@ expensesRouter.patch("/expenses/:id", managers, async (req, res) => {
 });
 
 expensesRouter.delete("/expenses/:id", managers, async (req, res) => {
+  await assertNotSalary(idParam(req.params.id));
   const [row] = await db
     .delete(expenses)
     .where(and(eq(expenses.id, idParam(req.params.id)), eq(expenses.restaurantId, restaurantId(req))))

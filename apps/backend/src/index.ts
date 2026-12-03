@@ -9,6 +9,9 @@ import { platformRouter } from "./routes/platform.js";
 import { setupRouter } from "./routes/setup.js";
 import { ordersRouter } from "./routes/orders.js";
 import { expensesRouter } from "./routes/expenses.js";
+import { payrollRouter } from "./routes/payroll.js";
+import { assistantRouter } from "./routes/assistant.js";
+import { featureGate } from "./lib/features.js";
 
 const app = express();
 const port = Number(process.env.PORT) || 3001;
@@ -25,7 +28,7 @@ app.use("/api/auth", authRouter);
 app.use("/api/platform", platformRouter);
 // Restaurant-scoped API: signed-in staff of a restaurant with a live subscription.
 const restaurantApi = Router();
-restaurantApi.use(requireAuth, requireRestaurant, setupRouter, ordersRouter, expensesRouter);
+restaurantApi.use(requireAuth, requireRestaurant, featureGate, setupRouter, ordersRouter, expensesRouter, payrollRouter, assistantRouter);
 app.use("/api", restaurantApi);
 
 app.use("/api", (_req, res) => {
