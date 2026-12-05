@@ -1,6 +1,7 @@
 import { useEffect, useState } from "react";
 import { NavLink, Outlet, useLocation } from "react-router";
 import {
+  AudioLines,
   BarChart3,
   Building2,
   CalendarCheck,
@@ -43,6 +44,7 @@ const NAV: { heading: string; items: NavItem[] }[] = [
     items: [
       { to: "/platform/restaurants", label: "Restaurants", icon: Building2, roles: ["super_admin"] },
       { to: "/platform/plans", label: "Plans", icon: CreditCard, roles: ["super_admin"] },
+      { to: "/platform/voice", label: "Voice usage", icon: AudioLines, roles: ["super_admin"] },
     ],
   },
   {

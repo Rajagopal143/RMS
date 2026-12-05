@@ -1,68 +1,27 @@
 import { Router } from "express";
-import { GoogleGenAI } from "@google/genai";
-import { and, desc, eq } from "drizzle-orm";
+import { and, desc, eq, gte, lt } from "drizzle-orm";
 import { z } from "zod";
-import { assistantLogs, db, users } from "@workspace/db";
+import { assistantLogs, db, users, voiceSessions } from "@workspace/db";
 import { requireRole, restaurantId } from "../lib/auth.js";
-import { assertRoom } from "../lib/features.js";
-import { HttpError, idParam, parse } from "../lib/http.js";
+import { idParam, parse } from "../lib/http.js";
+import { monthRange, usageTotals } from "../lib/voice.js";
 
 /**
- * Voice assistant. The Gemini API key stays here: the app gets a short-lived token and talks to
- * Gemini itself, carrying out each action through this API with the signed-in user's own permissions.
+ * The voice assistant's records. The conversation itself goes through the relay in lib/voice.ts;
+ * the app carries out each action through this API with the signed-in user's own permissions.
  */
 export const assistantRouter = Router();
 
 /** Only whoever runs the restaurant may use the assistant. */
 const talkers = requireRole("owner", "manager");
 
-/** Newest first. The first one the API key can use wins, unless GEMINI_LIVE_MODEL names one. */
-const LIVE_MODELS = ["gemini-4-live", "gemini-3.8-live", "gemini-3.1-flash-live-preview"];
-let foundModel: string | null = null;
-
-async function liveModel(ai: GoogleGenAI): Promise<string> {
-  if (process.env.GEMINI_LIVE_MODEL) return process.env.GEMINI_LIVE_MODEL;
-  if (foundModel) return foundModel;
-  const available = new Set<string>();
-  for await (const model of await ai.models.list()) {
-    if (model.name) available.add(model.name.replace(/^models\//, ""));
-  }
-  const match = LIVE_MODELS.find((m) => available.has(m));
-  if (!match) throw new HttpError(502, "This Gemini API key has no live voice model. Set GEMINI_LIVE_MODEL on the server.");
-  return (foundModel = match);
-}
-
-assistantRouter.post("/assistant/session", talkers, async (req, res) => {
-  const apiKey = process.env.GEMINI_API_KEY;
-  if (!apiKey) throw new HttpError(503, "The voice assistant isn't set up yet: add GEMINI_API_KEY on the server.");
-  await assertRoom(restaurantId(req), "assistant");
-  const ai = new GoogleGenAI({ apiKey, httpOptions: { apiVersion: "v1beta" } });
-  try {
-    const model = await liveModel(ai);
-    const token = await ai.authTokens.create({
-      config: {
-        uses: 1,
-        newSessionExpireTime: new Date(Date.now() + 60_000).toISOString(),
-        expireTime: new Date(Date.now() + 30 * 60_000).toISOString(),
-      },
-    });
-    res.json({ token: token.name, model });
-  } catch (err) {
-    if (err instanceof HttpError) throw err;
-    console.error("Gemini session failed", err);
-    throw new HttpError(502, "Couldn't reach Gemini. Check the server's GEMINI_API_KEY and its internet connection.");
-  }
-});
-
-/**
- * One row for each change the assistant makes, written before it is carried out so that a full
- * voice limit stops the change.
- */
+/** One row for each change the assistant makes, written before it is carried out. */
 assistantRouter.post("/assistant/actions", talkers, async (req, res) => {
-  const rid = restaurantId(req);
   const body = parse(z.object({ action: z.string().min(1).max(60), summary: z.string().max(500).nullish() }), req.body);
-  await assertRoom(rid, "assistant");
-  const [row] = await db.insert(assistantLogs).values({ ...body, restaurantId: rid, userId: req.user!.id }).returning({ id: assistantLogs.id });
+  const [row] = await db
+    .insert(assistantLogs)
+    .values({ ...body, restaurantId: restaurantId(req), userId: req.user!.id })
+    .returning({ id: assistantLogs.id });
   res.status(201).json(row);
 });
 
@@ -83,4 +42,18 @@ assistantRouter.get("/assistant/actions", talkers, async (req, res) => {
     .orderBy(desc(assistantLogs.createdAt))
     .limit(50);
   res.json(rows.map((r) => ({ ...r.log, by: r.by })));
+});
+
+/**
+ * What the restaurant has used in a month and what it is charged. Google's cost and the margin are
+ * the platform owner's business. Outside /assistant so the bill stays visible if voice is switched off.
+ */
+assistantRouter.get("/voice-usage", talkers, async (req, res) => {
+  const { month } = parse(z.object({ month: z.string().regex(/^\d{4}-(0[1-9]|1[0-2])$/) }), req.query);
+  const { start, end } = monthRange(month);
+  const [row] = await db
+    .select(usageTotals)
+    .from(voiceSessions)
+    .where(and(eq(voiceSessions.restaurantId, restaurantId(req)), gte(voiceSessions.startedAt, start), lt(voiceSessions.startedAt, end)));
+  res.json({ month, sessions: row!.sessions, seconds: row!.seconds, chargePaise: Math.round(row!.chargePaise) });
 });

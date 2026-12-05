@@ -14,7 +14,7 @@ import {
   users,
 } from "@workspace/db";
 import { activeSubscription, requireRole, restaurantId } from "../lib/auth.js";
-import { assertRoom, enabledFeatures } from "../lib/features.js";
+import { enabledFeatures } from "../lib/features.js";
 import { HttpError, idParam, notFound, parse } from "../lib/http.js";
 
 /** Restaurant setup: profile, menu and categories, dining tables, printers and staff logins. */
@@ -78,7 +78,6 @@ const categoryInput = z.object({
 });
 
 setupRouter.post("/categories", managers, async (req, res) => {
-  await assertRoom(restaurantId(req), "menu");
   const [row] = await db
     .insert(categories)
     .values({ ...parse(categoryInput, req.body), restaurantId: restaurantId(req) })
@@ -123,7 +122,6 @@ const tableInput = z.object({
 });
 
 setupRouter.post("/tables", managers, async (req, res) => {
-  await assertRoom(restaurantId(req), "tables");
   const [row] = await db
     .insert(diningTables)
     .values({ ...parse(tableInput, req.body), restaurantId: restaurantId(req) })
@@ -164,7 +162,6 @@ setupRouter.post("/menu-items", managers, async (req, res) => {
   const rid = restaurantId(req);
   const body = parse(menuInput, req.body);
   await assertCategories([body.categoryId], rid);
-  await assertRoom(rid, "menu");
   const [row] = await db.insert(menuItems).values({ ...body, restaurantId: rid }).returning();
   res.status(201).json(row);
 });
@@ -213,7 +210,6 @@ setupRouter.post("/printers", managers, async (req, res) => {
   const rid = restaurantId(req);
   const body = parse(printerInput, req.body);
   await assertCategories(body.categoryIds, rid);
-  await assertRoom(rid, "printers");
   const [row] = await db
     .insert(printers)
     .values({ ...body, categoryIds: body.purpose === "kot" ? body.categoryIds : [], restaurantId: rid })
@@ -300,7 +296,6 @@ setupRouter.post("/staff", managers, async (req, res) => {
     throw new HttpError(402, `Your ${plan.name} plan allows ${plan.maxStaff} staff logins. Upgrade to add more.`);
   }
 
-  await assertRoom(rid, "staff");
   const { password, ...rest } = body;
   const [row] = await db
     .insert(users)

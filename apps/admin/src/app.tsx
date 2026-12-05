@@ -15,6 +15,7 @@ import { TablesPage } from "./pages/tables";
 import { PayrollPage } from "./pages/payroll";
 import { RestaurantsPage } from "./pages/platform/restaurants";
 import { PlansPage } from "./pages/platform/plans";
+import { VoiceUsagePage } from "./pages/platform/voice";
 import type { Role } from "@workspace/shared";
 
 function Guard({ roles }: { roles: Role[] }) {
@@ -42,6 +43,7 @@ function Routed() {
         <Route element={<AppShell />}>
           <Route path="/platform/restaurants" element={<RestaurantsPage />} />
           <Route path="/platform/plans" element={<PlansPage />} />
+          <Route path="/platform/voice" element={<VoiceUsagePage />} />
         </Route>
       </Route>
       <Route element={<Guard roles={["owner", "manager", "cashier"]} />}>

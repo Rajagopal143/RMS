@@ -2,7 +2,7 @@ import { useCallback, useEffect, useRef, useState } from "react";
 import { LoaderCircle, Mic, MicOff, X } from "lucide-react";
 import { useLocation } from "react-router";
 import { cn } from "@workspace/ui/lib/utils";
-import { api, ROLE_LABEL, type SessionUser } from "@workspace/shared";
+import { api, apiBase, getToken, ROLE_LABEL, type SessionUser } from "@workspace/shared";
 import { useBootstrap, useSession, type Bootstrap } from "../lib/session";
 import { announceDataChanged, todayIso } from "../lib/hooks";
 import { ToolProblem, toolsFor, type Args, type Tool } from "./tools";
@@ -195,13 +195,11 @@ export function VoiceAssistant() {
   useEffect(() => shutDown, [shutDown]);
 
   async function connect(resumeHandle?: string) {
-    const { token, model } = await api<{ token: string; model: string }>("/assistant/session", { method: "POST" });
     const live = await import("./live");
     tools.current = toolsFor(user!, setup!.features);
     const next = await live.connectLive(
       {
-        token,
-        model,
+        url: `${apiBase().replace(/^http/, "ws")}/assistant/live?token=${encodeURIComponent(getToken() ?? "")}`,
         resumeHandle,
         instruction: instructionFor(user!, setup!),
         declarations: [...tools.current.map(({ name, description, parameters }) => ({ name, description, parameters })), ...CONFIRM_TOOLS],
@@ -220,11 +218,11 @@ export function VoiceAssistant() {
         onToolsCancelled: (ids) => ids.forEach((id) => cancelled.current.add(id)),
         onAudio: (data) => speaker.current?.play(data),
         onInterrupted: () => speaker.current?.stopAll(),
-        onClosed: (reason) => {
+        onClosed: (reason, final) => {
           if (!wanted.current) return;
           // Gemini ends connections every few minutes; carry the conversation over to a new one.
           const handle = next.resumeHandle();
-          if (handle && retries.current < 3) {
+          if (!final && handle && retries.current < 3) {
             retries.current++;
             connect(handle).catch((e) => {
               add("app", message(e));
@@ -232,7 +230,7 @@ export function VoiceAssistant() {
             });
             return;
           }
-          add("app", reason ? `The conversation ended: ${reason}` : "The conversation ended.");
+          add("app", reason || "The conversation ended.");
           shutDown();
         },
       },

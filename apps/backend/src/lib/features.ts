@@ -81,29 +81,12 @@ export async function featureStates(rid: number) {
       return {
         key: f.key,
         enabled: saved?.enabled ?? true,
-        rowLimit: saved?.rowLimit ?? null,
         lastResetAt: saved?.lastResetAt?.toISOString() ?? null,
         lastResetRows: saved?.lastResetRows ?? null,
         ...(await usage(rid, f.key)),
       } satisfies FeatureState;
     }),
   );
-}
-
-/** Throws if adding `adding` rows would take a feature past the platform owner's limit. */
-export async function assertRoom(rid: number, feature: FeatureKey, adding = 1): Promise<void> {
-  const [saved] = await db
-    .select()
-    .from(restaurantFeatures)
-    .where(and(eq(restaurantFeatures.restaurantId, rid), eq(restaurantFeatures.feature, feature)));
-  if (saved?.rowLimit == null) return;
-  const { rows } = await usage(rid, feature);
-  if (rows + adding > saved.rowLimit) {
-    throw new HttpError(
-      402,
-      `${featureInfo(feature).label} has reached its data limit (${rows} of ${saved.rowLimit} rows used). Ask the platform owner to raise the limit or reset the data.`,
-    );
-  }
 }
 
 /** Which feature a restaurant API path belongs to. Paths not listed are always available. */

@@ -1,5 +1,8 @@
-/** The Gemini Live connection, and microphone capture and playback for talking to it. */
-import { Behavior, GoogleGenAI, Modality, type FunctionCall, type FunctionDeclaration, type FunctionResponse, type LiveServerMessage } from "@google/genai";
+/**
+ * The voice connection, and microphone capture and playback for talking over it. Conversations go
+ * through the API, which passes them to Gemini and meters what the restaurant uses.
+ */
+import type { FunctionCall, FunctionResponse, LiveServerMessage } from "@google/genai";
 
 export type { FunctionCall, FunctionResponse };
 
@@ -18,7 +21,8 @@ export interface LiveHandlers {
   onAudio(base64: string): void;
   /** The user started talking over the reply. */
   onInterrupted(): void;
-  onClosed(reason: string): void;
+  /** `final`: the server ended it on purpose, so don't reconnect. */
+  onClosed(reason: string, final: boolean): void;
 }
 
 export interface LiveConnection {
@@ -31,56 +35,55 @@ export interface LiveConnection {
 }
 
 export async function connectLive(
-  options: { token: string; model: string; instruction: string; declarations: Declaration[]; resumeHandle?: string },
+  options: { url: string; instruction: string; declarations: Declaration[]; resumeHandle?: string },
   handlers: LiveHandlers,
 ): Promise<LiveConnection> {
-  const ai = new GoogleGenAI({ apiKey: options.token, httpOptions: { apiVersion: "v1beta" } });
+  const socket = new WebSocket(options.url);
   let handle = options.resumeHandle;
+  let ending: { reason: string; final: boolean } | undefined;
+  const send = (payload: unknown) => {
+    if (socket.readyState === WebSocket.OPEN) socket.send(JSON.stringify(payload));
+  };
 
-  const declarations: FunctionDeclaration[] = options.declarations.map((d) => ({
-    name: d.name,
-    description: d.description,
-    parametersJsonSchema: d.parameters,
-    // Wait for each result before talking on, so the reply is about what really happened.
-    ...(options.model.startsWith("gemini-3.1") ? {} : { behavior: Behavior.BLOCKING }),
-  }));
+  function fromGemini(message: LiveServerMessage) {
+    const update = message.sessionResumptionUpdate;
+    if (update?.resumable && update.newHandle) handle = update.newHandle;
+    const content = message.serverContent;
+    if (content?.interrupted) handlers.onInterrupted();
+    for (const part of content?.modelTurn?.parts ?? []) {
+      if (part.inlineData?.data) handlers.onAudio(part.inlineData.data);
+    }
+    if (content?.inputTranscription?.text) handlers.onUserText(content.inputTranscription.text);
+    if (content?.outputTranscription?.text) handlers.onModelText(content.outputTranscription.text);
+    if (content?.turnComplete) handlers.onTurnEnd();
+    if (message.toolCall?.functionCalls?.length) handlers.onToolCalls(message.toolCall.functionCalls);
+    if (message.toolCallCancellation?.ids?.length) handlers.onToolsCancelled(message.toolCallCancellation.ids);
+  }
 
-  const session = await ai.live.connect({
-    model: options.model,
-    config: {
-      responseModalities: [Modality.AUDIO],
-      systemInstruction: { parts: [{ text: options.instruction }] },
-      tools: [{ functionDeclarations: declarations }],
-      inputAudioTranscription: {},
-      outputAudioTranscription: {},
-      sessionResumption: handle ? { handle } : {},
-      contextWindowCompression: { slidingWindow: {} },
-    },
-    callbacks: {
-      onmessage: (message: LiveServerMessage) => {
-        const update = message.sessionResumptionUpdate;
-        if (update?.resumable && update.newHandle) handle = update.newHandle;
-        const content = message.serverContent;
-        if (content?.interrupted) handlers.onInterrupted();
-        for (const part of content?.modelTurn?.parts ?? []) {
-          if (part.inlineData?.data) handlers.onAudio(part.inlineData.data);
-        }
-        if (content?.inputTranscription?.text) handlers.onUserText(content.inputTranscription.text);
-        if (content?.outputTranscription?.text) handlers.onModelText(content.outputTranscription.text);
-        if (content?.turnComplete) handlers.onTurnEnd();
-        if (message.toolCall?.functionCalls?.length) handlers.onToolCalls(message.toolCall.functionCalls);
-        if (message.toolCallCancellation?.ids?.length) handlers.onToolsCancelled(message.toolCallCancellation.ids);
-      },
-      onerror: (e) => console.error("Voice assistant connection error", e.message),
-      onclose: (e) => handlers.onClosed(e.reason),
-    },
+  await new Promise<void>((resolve, reject) => {
+    let ready = false;
+    socket.onopen = () => send({ type: "start", instruction: options.instruction, declarations: options.declarations, resumeHandle: handle });
+    socket.onmessage = (event) => {
+      const data = JSON.parse(String(event.data));
+      if (data.type === "gemini") fromGemini(data.message);
+      else if (data.type === "closed") ending = { reason: data.reason, final: data.final };
+      else if (data.type === "error") reject(new Error(data.message));
+      else if (data.type === "ready") {
+        ready = true;
+        resolve();
+      }
+    };
+    socket.onclose = () => {
+      if (!ready) reject(new Error("Couldn't reach the voice service. Check your connection."));
+      else handlers.onClosed(ending?.reason ?? "The connection was lost.", ending?.final ?? false);
+    };
   });
 
   return {
-    sendText: (text) => session.sendRealtimeInput({ text }),
-    sendAudio: (data) => session.sendRealtimeInput({ audio: { data, mimeType: "audio/pcm;rate=16000" } }),
-    respond: (functionResponses) => session.sendToolResponse({ functionResponses }),
-    close: () => session.close(),
+    sendText: (text) => send({ type: "text", text }),
+    sendAudio: (data) => send({ type: "audio", data }),
+    respond: (responses) => send({ type: "toolResponse", responses }),
+    close: () => socket.close(),
     resumeHandle: () => handle,
   };
 }

@@ -1,11 +1,12 @@
 import { Router } from "express";
 import bcrypt from "bcryptjs";
-import { and, count, desc, eq, gt, sql } from "drizzle-orm";
+import { and, count, desc, eq, gt, gte, lt, sql } from "drizzle-orm";
 import { z } from "zod";
-import { db, plans, restaurantFeatures, restaurants, subscriptions, users } from "@workspace/db";
+import { db, plans, restaurantFeatures, restaurants, subscriptions, users, voicePricing, voiceSessions } from "@workspace/db";
 import { FEATURES, type FeatureKey } from "@workspace/shared/features";
 import { requireAuth, requireRole } from "../lib/auth.js";
 import { featureStates, resetFeature } from "../lib/features.js";
+import { currentPricing, monthRange, usageTotals } from "../lib/voice.js";
 import { HttpError, idParam, notFound, parse } from "../lib/http.js";
 
 /** Platform owner (super admin): plans, restaurants and their subscriptions. */
@@ -190,7 +191,7 @@ platformRouter.post("/subscriptions/:id/cancel", async (req, res) => {
   res.json(sub);
 });
 
-// ---- Features per restaurant: on/off, row limits and deleting a feature's data ----
+// ---- Features per restaurant: on/off, and deleting a feature's data ----
 
 const featureKey = z.enum(FEATURES.map((f) => f.key) as [FeatureKey, ...FeatureKey[]]);
 
@@ -208,12 +209,11 @@ platformRouter.get("/restaurants/:id/features", async (req, res) => {
 platformRouter.put("/restaurants/:id/features/:key", async (req, res) => {
   const r = await restaurantById(idParam(req.params.id));
   const key = parse(featureKey, req.params.key);
-  const body = parse(z.object({ enabled: z.boolean().optional(), rowLimit: z.number().int().min(0).nullable().optional() }), req.body);
-  if (body.enabled === undefined && body.rowLimit === undefined) throw new HttpError(400, "Nothing to change");
+  const { enabled } = parse(z.object({ enabled: z.boolean() }), req.body);
   await db
     .insert(restaurantFeatures)
-    .values({ restaurantId: r.id, feature: key, ...body })
-    .onConflictDoUpdate({ target: [restaurantFeatures.restaurantId, restaurantFeatures.feature], set: body });
+    .values({ restaurantId: r.id, feature: key, enabled })
+    .onConflictDoUpdate({ target: [restaurantFeatures.restaurantId, restaurantFeatures.feature], set: { enabled } });
   res.json(await featureStates(r.id));
 });
 
@@ -225,6 +225,61 @@ platformRouter.post("/restaurants/:id/features/:key/reset", async (req, res) => 
   if (confirm.trim() !== r.name.trim()) throw new HttpError(400, "Type the restaurant's name exactly to confirm");
   const deleted = await resetFeature(r.id, key);
   res.json({ deleted, features: await featureStates(r.id) });
+});
+
+// ---- Voice: what each restaurant used, and the prices behind its bill ----
+
+platformRouter.get("/voice/pricing", async (_req, res) => {
+  res.json(await currentPricing());
+});
+
+const price = z.number().min(0).max(1000);
+
+/** Applies to conversations from now on; past ones keep the prices they happened at. */
+platformRouter.put("/voice/pricing", async (req, res) => {
+  const body = parse(
+    z.object({ marginPercent: z.number().min(0).max(1000), usdInr: z.number().min(1).max(1000), textInUsd: price, audioInUsd: price, textOutUsd: price, audioOutUsd: price }),
+    req.body,
+  );
+  await currentPricing();
+  const [row] = await db.update(voicePricing).set({ ...body, updatedAt: new Date() }).where(eq(voicePricing.id, 1)).returning();
+  res.json(row);
+});
+
+const monthQuery = z.object({ month: z.string().regex(/^\d{4}-(0[1-9]|1[0-2])$/, "Use a month like 2026-12") });
+const roundMoney = <T extends { googlePaise: number; chargePaise: number }>(row: T) => ({
+  ...row,
+  googlePaise: Math.round(row.googlePaise),
+  chargePaise: Math.round(row.chargePaise),
+});
+
+/** Every restaurant that used voice in a month, biggest bill first. */
+platformRouter.get("/voice/usage", async (req, res) => {
+  const { month } = parse(monthQuery, req.query);
+  const { start, end } = monthRange(month);
+  const rows = await db
+    .select({ restaurantId: restaurants.id, name: restaurants.name, ...usageTotals })
+    .from(voiceSessions)
+    .innerJoin(restaurants, eq(restaurants.id, voiceSessions.restaurantId))
+    .where(and(gte(voiceSessions.startedAt, start), lt(voiceSessions.startedAt, end)))
+    .groupBy(restaurants.id, restaurants.name)
+    .orderBy(desc(usageTotals.chargePaise));
+  res.json(rows.map(roundMoney));
+});
+
+/** One restaurant's conversations in a month. */
+platformRouter.get("/voice/usage/:id", async (req, res) => {
+  const { month } = parse(monthQuery, req.query);
+  const { start, end } = monthRange(month);
+  const rows = await db
+    .select({ id: voiceSessions.id, startedAt: voiceSessions.startedAt, by: users.name, model: voiceSessions.model, marginPercent: voiceSessions.marginPercent, ...usageTotals })
+    .from(voiceSessions)
+    .leftJoin(users, eq(users.id, voiceSessions.userId))
+    .where(and(eq(voiceSessions.restaurantId, idParam(req.params.id)), gte(voiceSessions.startedAt, start), lt(voiceSessions.startedAt, end)))
+    .groupBy(voiceSessions.id, users.name)
+    .orderBy(desc(voiceSessions.startedAt))
+    .limit(200);
+  res.json(rows.map(roundMoney));
 });
 
 platformRouter.get("/stats", async (_req, res) => {

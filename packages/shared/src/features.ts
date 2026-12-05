@@ -1,6 +1,6 @@
 /**
- * The features the platform owner can switch on and off per restaurant, each with an optional
- * limit on how many database rows it may hold. Kept free of imports so the API can use it too.
+ * The features the platform owner can switch on and off per restaurant, and whose data it can
+ * delete. Kept free of imports so the API can use it too.
  */
 export type FeatureKey = "billing" | "tables" | "menu" | "expenses" | "payroll" | "staff" | "printers" | "reports" | "assistant";
 
@@ -21,7 +21,7 @@ export const FEATURES: FeatureInfo[] = [
   { key: "staff", label: "Staff logins", description: "Creating and editing staff", resetNote: "Deletes every staff login except the owner's, with their attendance and salary records." },
   { key: "printers", label: "Printers", description: "Bill and kitchen printers", resetNote: "Deletes every printer set up." },
   { key: "reports", label: "Sales reports", description: "Daily and monthly reports", resetNote: "Reports hold no data of their own." },
-  { key: "assistant", label: "Voice assistant", description: "Talk to the app with Gemini", resetNote: "Deletes the record of voice actions." },
+  { key: "assistant", label: "Voice assistant", description: "Talk to the app with Gemini", resetNote: "Deletes the record of voice actions. Voice usage and billing stay." },
 ];
 
 export const featureInfo = (key: FeatureKey) => FEATURES.find((f) => f.key === key)!;
@@ -29,8 +29,6 @@ export const featureInfo = (key: FeatureKey) => FEATURES.find((f) => f.key === k
 export interface FeatureState {
   key: FeatureKey;
   enabled: boolean;
-  /** Most rows allowed; null for no limit. */
-  rowLimit: number | null;
   rows: number;
   tables: { name: string; rows: number }[];
   lastResetAt: string | null;

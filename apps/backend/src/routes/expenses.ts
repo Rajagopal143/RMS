@@ -3,7 +3,6 @@ import { and, asc, count, desc, eq, gte, lt, lte, ne, sql } from "drizzle-orm";
 import { z } from "zod";
 import { db, expenses, expenseTags, orders, salaryPayments, users } from "@workspace/db";
 import { requireRole, restaurantId } from "../lib/auth.js";
-import { assertRoom } from "../lib/features.js";
 import { HttpError, idParam, notFound, parse } from "../lib/http.js";
 
 /** Expense tracker: restaurant-defined tags and the expenses filed under them. */
@@ -27,7 +26,6 @@ expensesRouter.get("/expense-tags", recorders, async (req, res) => {
 });
 
 expensesRouter.post("/expense-tags", recorders, async (req, res) => {
-  await assertRoom(restaurantId(req), "expenses");
   const [row] = await db
     .insert(expenseTags)
     .values({ ...parse(tagInput, req.body), restaurantId: restaurantId(req) })
@@ -123,7 +121,6 @@ expensesRouter.post("/expenses", recorders, async (req, res) => {
   const rid = restaurantId(req);
   const body = parse(expenseInput, req.body);
   await assertTag(rid, body.tagId);
-  await assertRoom(rid, "expenses");
   const [row] = await db
     .insert(expenses)
     .values({ ...body, restaurantId: rid, createdBy: req.user!.id })

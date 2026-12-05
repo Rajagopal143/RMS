@@ -1,6 +1,8 @@
 import {
+  bigint,
   boolean,
   date,
+  doublePrecision,
   integer,
   pgEnum,
   pgTable,
@@ -319,7 +321,7 @@ export const salaryPayments = pgTable(
 
 // ---- Platform controls: features per restaurant ----
 
-/** Platform owner's switch and row limit for one feature of one restaurant. No row means on, unlimited. */
+/** Platform owner's switch for one feature of one restaurant. No row means on. */
 export const restaurantFeatures = pgTable(
   "restaurant_features",
   {
@@ -329,8 +331,6 @@ export const restaurantFeatures = pgTable(
       .references(() => restaurants.id, { onDelete: "cascade" }),
     feature: text("feature").notNull(),
     enabled: boolean("enabled").notNull().default(true),
-    /** Most database rows this feature may hold; null for no limit. */
-    rowLimit: integer("row_limit"),
     lastResetAt: timestamp("last_reset_at", { withTimezone: true }),
     lastResetRows: integer("last_reset_rows"),
   },
@@ -352,4 +352,49 @@ export const assistantLogs = pgTable(
     createdAt: createdAt(),
   },
   (t) => [index("assistant_logs_restaurant_idx").on(t.restaurantId, t.createdAt)],
+);
+
+// ---- Voice usage and what it costs ----
+
+/** The platform owner's prices for voice. One row. Google's prices are US dollars per million tokens. */
+export const voicePricing = pgTable("voice_pricing", {
+  id: integer("id").primaryKey(),
+  /** Added on top of Google's cost, in percent. */
+  marginPercent: doublePrecision("margin_percent").notNull(),
+  usdInr: doublePrecision("usd_inr").notNull(),
+  textInUsd: doublePrecision("text_in_usd").notNull(),
+  audioInUsd: doublePrecision("audio_in_usd").notNull(),
+  textOutUsd: doublePrecision("text_out_usd").notNull(),
+  audioOutUsd: doublePrecision("audio_out_usd").notNull(),
+  updatedAt: timestamp("updated_at", { withTimezone: true }).defaultNow().notNull(),
+});
+
+/**
+ * One voice conversation, metered by the API as it passes the audio to Gemini. The cost, margin and
+ * exchange rate are the ones in force when it happened, so later price changes don't rewrite bills.
+ */
+export const voiceSessions = pgTable(
+  "voice_sessions",
+  {
+    id: serial("id").primaryKey(),
+    restaurantId: integer("restaurant_id")
+      .notNull()
+      .references(() => restaurants.id, { onDelete: "cascade" }),
+    userId: integer("user_id").references(() => users.id, { onDelete: "set null" }),
+    model: text("model").notNull(),
+    startedAt: timestamp("started_at", { withTimezone: true }).defaultNow().notNull(),
+    endedAt: timestamp("ended_at", { withTimezone: true }),
+    seconds: integer("seconds").notNull().default(0),
+    turns: integer("turns").notNull().default(0),
+    textInTokens: integer("text_in_tokens").notNull().default(0),
+    audioInTokens: integer("audio_in_tokens").notNull().default(0),
+    textOutTokens: integer("text_out_tokens").notNull().default(0),
+    audioOutTokens: integer("audio_out_tokens").notNull().default(0),
+    thoughtTokens: integer("thought_tokens").notNull().default(0),
+    /** Google's cost in millionths of a US dollar. */
+    costMicroUsd: bigint("cost_micro_usd", { mode: "number" }).notNull().default(0),
+    usdInr: doublePrecision("usd_inr").notNull(),
+    marginPercent: doublePrecision("margin_percent").notNull(),
+  },
+  (t) => [index("voice_sessions_restaurant_idx").on(t.restaurantId, t.startedAt)],
 );

@@ -2,9 +2,9 @@ import { useState } from "react";
 import { toast } from "sonner";
 import { Button } from "@workspace/ui/components/button";
 import { Input } from "@workspace/ui/components/input";
-import { api, formatMoney, type Subscription } from "@workspace/shared";
+import { api, formatMoney, monthLabel, talkTime, type Subscription } from "@workspace/shared";
 import { useBootstrap } from "../lib/session";
-import { useApi } from "../lib/hooks";
+import { todayIso, useApi } from "../lib/hooks";
 import { FormField, PageHeader } from "../components/bits";
 
 export function SettingsPage() {
@@ -57,7 +57,8 @@ export function SettingsPage() {
         </div>
       </div>
 
-      <aside className="pt-2">
+      <aside className="space-y-4 pt-2">
+        <VoiceBill />
         <div className="ticket px-5 pb-6 pt-4" style={{ ["--ticket-accent" as string]: daysLeft <= 7 ? "var(--color-chili)" : "var(--color-basil)" }}>
           <p className="text-xs uppercase tracking-[0.2em] text-muted-foreground">Subscription</p>
           <p className="mt-1 font-display text-2xl font-semibold">{current?.planName ?? "None"}</p>
@@ -82,6 +83,35 @@ export function SettingsPage() {
           <p className="mt-3 font-sans text-xs text-muted-foreground">To renew or change plan, contact your RMS provider.</p>
         </div>
       </aside>
+    </div>
+  );
+}
+
+/** What voice conversations have cost the restaurant this month and last. */
+function VoiceBill() {
+  const now = new Date();
+  const last = new Date(now.getFullYear(), now.getMonth() - 1, 1);
+  const months = [todayIso().slice(0, 7), `${last.getFullYear()}-${String(last.getMonth() + 1).padStart(2, "0")}`];
+  return (
+    <div className="rounded-lg border bg-card px-5 py-4">
+      <p className="text-xs uppercase tracking-[0.2em] text-muted-foreground">Voice assistant</p>
+      {months.map((month) => (
+        <VoiceMonth key={month} month={month} />
+      ))}
+      <p className="mt-3 text-xs text-muted-foreground">Charged by how much you use it, on top of your subscription.</p>
+    </div>
+  );
+}
+
+function VoiceMonth({ month }: { month: string }) {
+  const { data } = useApi<{ sessions: number; seconds: number; chargePaise: number }>(`/voice-usage?month=${month}`);
+  return (
+    <div className="mt-2 flex items-baseline justify-between gap-3">
+      <div>
+        <p className="text-sm font-medium">{monthLabel(month)}</p>
+        <p className="text-xs text-muted-foreground">{data ? `${data.sessions} conversations · ${talkTime(data.seconds)}` : "…"}</p>
+      </div>
+      <p className="tabular text-lg font-semibold">{data ? formatMoney(data.chargePaise) : ""}</p>
     </div>
   );
 }

@@ -12,6 +12,7 @@ import { expensesRouter } from "./routes/expenses.js";
 import { payrollRouter } from "./routes/payroll.js";
 import { assistantRouter } from "./routes/assistant.js";
 import { featureGate } from "./lib/features.js";
+import { attachVoiceRelay } from "./lib/voice.js";
 
 const app = express();
 const port = Number(process.env.PORT) || 3001;
@@ -38,9 +39,10 @@ app.use(errorHandler);
 
 async function start(): Promise<void> {
   await verifyDatabaseConnection();
-  app.listen(port, () => {
+  const server = app.listen(port, () => {
     console.log(`API listening on http://localhost:${port}`);
   });
+  attachVoiceRelay(server);
 }
 
 start().catch((err: unknown) => {

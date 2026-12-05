@@ -4,7 +4,6 @@ import { z } from "zod";
 import { categories, db, diningTables, expenses, menuItems, orderItems, orders, users } from "@workspace/db";
 import { requireRole, restaurantId } from "../lib/auth.js";
 import { publish, type RealtimeEvent } from "../lib/events.js";
-import { assertRoom } from "../lib/features.js";
 import { HttpError, idParam, notFound, parse } from "../lib/http.js";
 
 /** Billing, table service, kitchen and packing. */
@@ -166,8 +165,6 @@ ordersRouter.post("/orders", requireRole("owner", "manager", "cashier", "waiter"
   }
 
   const priced = await priceLines(rid, body.items);
-  // A new bill is one order row plus one row per item (a table's later rounds add only items).
-  await assertRoom(rid, "billing", priced.lines.length + 1);
 
   const result = await db.transaction(async (tx) => {
     // Serialise order numbering and table opening per restaurant.

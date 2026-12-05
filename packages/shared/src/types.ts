@@ -320,3 +320,34 @@ export interface MonthlyProfit {
 }
 
 export const monthLabel = (month: string) => new Date(`${month}-01T00:00:00`).toLocaleDateString("en-IN", { month: "long", year: "numeric" });
+
+// ---- Voice usage ----
+
+/** Google's prices are US dollars per million tokens. */
+export interface VoicePricing {
+  marginPercent: number;
+  usdInr: number;
+  textInUsd: number;
+  audioInUsd: number;
+  textOutUsd: number;
+  audioOutUsd: number;
+  updatedAt?: string;
+}
+
+export interface VoiceTotals {
+  sessions: number;
+  seconds: number;
+  turns: number;
+  textInTokens: number;
+  audioInTokens: number;
+  textOutTokens: number;
+  audioOutTokens: number;
+  googlePaise: number;
+  chargePaise: number;
+}
+
+export type VoiceRestaurantUsage = VoiceTotals & { restaurantId: number; name: string };
+export type VoiceSessionUsage = VoiceTotals & { id: number; startedAt: string; by: string | null; model: string; marginPercent: number };
+
+/** "4 min 05 s" */
+export const talkTime = (seconds: number) => (seconds < 60 ? `${seconds} s` : `${Math.floor(seconds / 60)} min ${String(seconds % 60).padStart(2, "0")} s`);

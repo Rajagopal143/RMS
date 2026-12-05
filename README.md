@@ -46,12 +46,11 @@ Everyone's screens update live, with a chime and a notification for new and read
 - **Sales report → Monthly profit** shows sales, expenses, salaries paid and still to pay, and
   profit for each month.
 
-## Feature switches and data limits
+## Feature switches
 
 As platform owner, open **Restaurants → Features & data** to switch any feature on or off for a
-restaurant, see how many database rows each one holds, cap it with a row limit, or delete its
-data (you type the restaurant's name to confirm; it can't be undone). A feature at its limit
-refuses new records until you raise the limit or delete data. Nothing is deleted automatically.
+restaurant, see how many database rows each one holds, or delete its data (you type the
+restaurant's name to confirm; it can't be undone).
 
 ## Voice assistant
 
@@ -63,9 +62,19 @@ without confirmation: simple changes by saying yes; money, logins and deletions 
 
 To turn it on, give the API a [Gemini API key](https://aistudio.google.com/apikey): set
 `GEMINI_API_KEY` in `/opt/rms/.env` on the server (then run `deploy.sh` again), or in
-`apps/backend/.env` locally. The key stays on the server; the app gets a short-lived token.
-`GEMINI_LIVE_MODEL` overrides the model. Audio, and the restaurant data the assistant looks up,
-are sent to Google. The microphone needs `https` (or `localhost`).
+`apps/backend/.env` locally. The key never leaves the server: conversations pass through the API
+to Gemini. `GEMINI_LIVE_MODEL` overrides the model. Audio, and the restaurant data the assistant
+looks up, are sent to Google. The microphone needs `https` (or `localhost`).
+
+### Billing voice usage
+
+The API records every conversation as it relays it: talk time and the token counts Google
+reports for each reply (which include the conversation so far). Each is priced at Google's rate
+plus your margin (**20%** to start), converted to rupees. As platform owner, **Voice usage** shows
+each restaurant's month (Google's cost, your margin, what to bill) and lets you change the margin,
+the exchange rate and Google's prices; changes apply to new conversations only. Owners see their
+own charge under **Restaurant**. Conversations end after 90 seconds without anyone speaking, or
+after 30 minutes.
 
 ## Running it locally
 

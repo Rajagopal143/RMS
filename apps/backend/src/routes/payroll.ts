@@ -3,7 +3,6 @@ import { and, asc, between, eq, gte, inArray, lt, ne, sql } from "drizzle-orm";
 import { z } from "zod";
 import { attendance, db, expenses, expenseTags, orders, salaryPayments, users } from "@workspace/db";
 import { requireRole, restaurantId, type Role } from "../lib/auth.js";
-import { assertRoom } from "../lib/features.js";
 import { HttpError, idParam, notFound, parse } from "../lib/http.js";
 
 /** Attendance, salaries (paid salaries are also expenses) and the month-by-month profit report. */
@@ -71,7 +70,6 @@ payrollRouter.put("/attendance", managers, async (req, res) => {
   checkMayManage(req.user!.role, target.role);
   if (body.day > localDay() && body.status !== "leave") throw new HttpError(400, "Only leave can be marked ahead of time");
   const [existing] = await db.select().from(attendance).where(and(eq(attendance.userId, body.userId), eq(attendance.day, body.day)));
-  if (!existing) await assertRoom(rid, "payroll");
   const [row] = await db
     .insert(attendance)
     .values({ ...body, restaurantId: rid, markedBy: req.user!.id })
@@ -110,7 +108,6 @@ payrollRouter.post("/attendance/check-in", async (req, res) => {
   const existing = await today(user.id);
   if (existing?.checkInAt) throw new HttpError(409, "You've already checked in today");
   if (existing && existing.status !== "present") throw new HttpError(409, `You're marked ${existing.status} today. Ask your manager to change it.`);
-  if (!existing) await assertRoom(rid, "payroll");
   const now = new Date();
   const [row] = await db
     .insert(attendance)
@@ -223,7 +220,6 @@ payrollRouter.post("/salaries/pay", managers, async (req, res) => {
   const target = await staffMember(rid, body.userId);
   checkMayManage(req.user!.role, target.role);
   if (!target.payType) throw new HttpError(400, `Set ${target.name}'s salary first`);
-  await assertRoom(rid, "payroll");
 
   const row = (await salarySheet(rid, body.month)).rows.find((r) => r.userId === target.id);
   const counts: DayCounts = row ?? { present: 0, half: 0, absent: 0, leave: 0 };
