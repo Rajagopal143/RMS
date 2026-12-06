@@ -1,12 +1,10 @@
-import { useMemo, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import { useSearchParams } from "react-router";
 import { Minus, Pencil, Plus, Printer, ReceiptText, Search, StickyNote, X } from "lucide-react";
 import { EditBillButton } from "../components/edit-bill";
 import { toast } from "sonner";
 import { Button } from "@workspace/ui/components/button";
 import { Input } from "@workspace/ui/components/input";
-import { Checkbox } from "@workspace/ui/components/checkbox";
-import { Label } from "@workspace/ui/components/label";
 import { NativeSelect, NativeSelectOption } from "@workspace/ui/components/native-select";
 import { cn } from "@workspace/ui/lib/utils";
 import {
@@ -23,7 +21,7 @@ import {
   billName,
   tableMark,
 } from "@workspace/shared";
-import { useBootstrap } from "../lib/session";
+import { useBootstrap, useSession } from "../lib/session";
 import { printOrder } from "../lib/print";
 import { toPaise, useApi } from "../lib/hooks";
 import { EmptyState, ColorDot } from "../components/bits";
@@ -41,26 +39,106 @@ interface CartLine {
   notes: string;
 }
 
+/** One customer's bill in progress. Several can be held at once, each in its own tab. */
+interface Draft {
+  id: number;
+  cart: CartLine[];
+  noteFor: number | null;
+  type: OrderType;
+  tableId: number | null;
+  pickedBill: number | "new" | null;
+  customerName: string;
+  customerPhone: string;
+  askPhone: boolean;
+  discount: string;
+  paymentMode: PaymentMode;
+  cashPart: string;
+}
+
+/** Billing starts as a takeaway; picking Dine-in is for the occasional table. */
+const newDraft = (id: number, over: Partial<Draft> = {}): Draft => ({
+  id,
+  cart: [],
+  noteFor: null,
+  type: "takeaway",
+  tableId: null,
+  pickedBill: null,
+  customerName: "",
+  customerPhone: "",
+  askPhone: false,
+  discount: "",
+  paymentMode: "cash",
+  cashPart: "",
+  ...over,
+});
+
+interface Held {
+  drafts: Draft[];
+  active: number;
+  next: number;
+}
+
+function loadHeld(key: string): Held | null {
+  try {
+    const h = JSON.parse(localStorage.getItem(key) ?? "null") as Held | null;
+    if (!h || !Array.isArray(h.drafts) || h.drafts.length === 0 || !h.drafts.every((d) => d && Array.isArray(d.cart))) return null;
+    const top = Math.max(...h.drafts.map((d) => d.id));
+    return { drafts: h.drafts.map((d) => newDraft(d.id, d)), active: h.drafts.some((d) => d.id === h.active) ? h.active : h.drafts[0]!.id, next: Math.max(h.next || 0, top + 1) };
+  } catch {
+    return null;
+  }
+}
+
 export function PosPage() {
   const { data: setup } = useBootstrap();
   const [categoryId, setCategoryId] = useState<number | "all">("all");
   const [query, setQuery] = useState("");
-  const [cart, setCart] = useState<CartLine[]>([]);
-  const [noteFor, setNoteFor] = useState<number | null>(null);
+  const { user } = useSession();
   const [params, setParams] = useSearchParams();
-  const [type, setType] = useState<OrderType>("dine_in");
-  const [tableId, setTableId] = useState<number | null>(Number(params.get("table")) || null);
+  // Several customers can be on hold at once, one tab each. They're kept in this browser so a held bill survives leaving the page.
+  const storeKey = `rms.pos.held.${user?.restaurantId ?? 0}.${user?.id ?? 0}`;
+  const [start] = useState(() => {
+    const saved = loadHeld(storeKey);
+    const fromTable = Number(params.get("table")) || null;
+    if (!fromTable) return saved ?? { drafts: [newDraft(1)], active: 1, next: 2 };
+    // Opened from Tables: a bill for that table, beside whatever is on hold.
+    const base = saved ?? { drafts: [], active: 0, next: 1 };
+    const draft = newDraft(base.next, { type: "dine_in", tableId: fromTable, pickedBill: params.get("bill") === "new" ? "new" : Number(params.get("bill")) || null });
+    return { drafts: [...base.drafts, draft], active: draft.id, next: base.next + 1 };
+  });
+  const [drafts, setDrafts] = useState<Draft[]>(start.drafts);
+  const [activeId, setActiveId] = useState(start.active);
+  const nextId = useRef(start.next);
+  useEffect(() => {
+    try {
+      localStorage.setItem(storeKey, JSON.stringify({ drafts, active: activeId, next: nextId.current }));
+    } catch {
+      // storage unavailable: the bills just aren't kept across reloads
+    }
+  }, [drafts, activeId, storeKey]);
+  const draft = drafts.find((d) => d.id === activeId) ?? drafts[0]!;
+  /** A setter for one field of the bill that's on screen. */
+  function field<K extends keyof Draft>(key: K) {
+    return (v: Draft[K] | ((prev: Draft[K]) => Draft[K])) =>
+      setDrafts((ds) => ds.map((d) => (d.id === draft.id ? { ...d, [key]: typeof v === "function" ? (v as (p: Draft[K]) => Draft[K])(d[key]) : v } : d)));
+  }
+  const { cart, noteFor, type, tableId, pickedBill, customerName, customerPhone, askPhone, discount, paymentMode, cashPart } = draft;
+  const setCart = field("cart");
+  const setNoteFor = field("noteFor");
+  const setType = field("type");
+  const setTableId = field("tableId");
   /** Which of the table's bills, or a new one; null picks the only one. */
-  const [pickedBill, setPickedBill] = useState<number | "new" | null>(params.get("bill") === "new" ? "new" : Number(params.get("bill")) || null);
-  const [customerName, setCustomerName] = useState("");
-  const [customerPhone, setCustomerPhone] = useState("");
+  const setPickedBill = field("pickedBill");
+  const setCustomerName = field("customerName");
+  const setCustomerPhone = field("customerPhone");
   /** The phone box only appears when asked for: most bills don't need a number. */
-  const [askPhone, setAskPhone] = useState(false);
-  const [discount, setDiscount] = useState("");
-  const [paymentMode, setPaymentMode] = useState<PaymentMode>("cash");
-  const [cashPart, setCashPart] = useState("");
-  const [printKot, setPrintKot] = useState(true);
-  const [printBill, setPrintBill] = useState(true);
+  const setAskPhone = field("askPhone");
+  const setDiscount = field("discount");
+  const setPaymentMode = field("paymentMode");
+  const setCashPart = field("cashPart");
+  // The kitchen ticket and (for takeaway) the bill always print when a printer is set up for them.
+  const printKot = true;
+  const printBill = true;
   const [busy, setBusy] = useState(false);
 
   const { categories, menuItems } = setup!;
@@ -121,16 +199,35 @@ export function PosPage() {
     setCart((c) => c.map((l, i) => (i === index ? { ...l, ...patch } : l)).filter((l) => l.qty > 0));
   }
 
-  function reset() {
-    setCart([]);
-    setTableId(null);
-    setPickedBill(null);
-    if (params.has("table")) setParams({}, { replace: true });
-    setCustomerName("");
-    setCustomerPhone("");
-    setAskPhone(false);
-    setDiscount("");
-    setNoteFor(null);
+  /** Puts this bill on hold and starts another for the next customer. */
+  function addTab() {
+    const id = nextId.current++;
+    setDrafts((ds) => [...ds, newDraft(id)]);
+    setActiveId(id);
+  }
+
+  /** Drops a held bill. The last one left is emptied, not removed. */
+  function closeTab(id: number, ask = true) {
+    const d = drafts.find((x) => x.id === id);
+    if (!d) return;
+    const items = d.cart.reduce((n, l) => n + l.qty, 0);
+    if (ask && items > 0 && !confirm(`Discard this bill? Its ${items} ${items === 1 ? "item hasn't" : "items haven't"} been sent to the kitchen.`)) return;
+    if (drafts.length === 1) {
+      const fresh = nextId.current++;
+      setDrafts([newDraft(fresh)]);
+      setActiveId(fresh);
+      return;
+    }
+    const at = drafts.findIndex((x) => x.id === id);
+    const rest = drafts.filter((x) => x.id !== id);
+    setDrafts(rest);
+    if (id === activeId) setActiveId(rest[Math.max(0, at - 1)]!.id);
+  }
+
+  /** What the tab says: the customer's name, else their table, else a number. */
+  function tabName(d: Draft, position: number) {
+    const table = d.type === "dine_in" ? tables.data?.find((t) => t.id === d.tableId)?.name : null;
+    return d.customerName.trim() || (table ? `Table ${table}` : `Bill ${position + 1}`);
   }
 
   /** Prints the bill for what's on the table now, without settling it. */
@@ -195,7 +292,8 @@ export function PosPage() {
         },
       });
       toast.success(dineIn ? `Sent to the kitchen for table ${tableMark(order.tableNo, order.billLabel)}` : `Order #${order.orderNo} sent to the kitchen`);
-      reset();
+      if (params.has("table")) setParams({}, { replace: true });
+      closeTab(draft.id, false);
       void tables.reload();
       if (order.noCookCategories.length) {
         toast.warning(`No cook is assigned to ${order.noCookCategories.join(", ")}`, {
@@ -234,9 +332,38 @@ export function PosPage() {
           : null;
 
   return (
-    <div className="-mx-4 -my-5 grid grid-cols-[minmax(0,1fr)] sm:-mx-6 lg:-mx-8 lg:-my-7 lg:h-svh lg:grid-cols-[1fr_400px]">
+    <div className="-mx-4 -my-5 grid grid-cols-[minmax(0,1fr)] sm:-mx-6 lg:-mx-8 lg:-my-7 lg:h-svh lg:grid-cols-[minmax(0,1fr)_400px]">
       {/* Menu */}
       <section className="flex min-h-0 flex-col px-4 py-5 sm:px-6 lg:px-8 lg:py-7">
+        {/* One tab per customer on hold. */}
+        <div className="-mt-1 mb-3 flex items-stretch gap-1.5 overflow-x-auto pb-1" role="tablist" aria-label="Bills on hold">
+          {drafts.map((d, position) => {
+            const count = d.cart.reduce((n, l) => n + l.qty, 0);
+            const worth = d.cart.reduce((n, l) => n + (byId.get(l.menuItemId)?.price ?? 0) * l.qty, 0);
+            const active = d.id === draft.id;
+            return (
+              <div key={d.id} className={cn("flex shrink-0 items-center rounded-lg border text-sm", active ? "border-ink bg-ink text-white" : "bg-card")}>
+                <button role="tab" aria-selected={active} onClick={() => setActiveId(d.id)} className="flex items-baseline gap-2 py-1.5 pl-3 pr-1.5 text-left">
+                  <span className="max-w-32 truncate font-semibold">{tabName(d, position)}</span>
+                  {count > 0 && (
+                    <span className={cn("tabular text-xs", active ? "text-white/80" : "text-muted-foreground")}>
+                      {count} · {formatMoney(worth)}
+                    </span>
+                  )}
+                </button>
+                {(drafts.length > 1 || count > 0) && (
+                  <button onClick={() => closeTab(d.id)} className={cn("mr-1 rounded p-1", active ? "hover:bg-white/15" : "hover:bg-muted")} aria-label={`Close ${tabName(d, position)}`}>
+                    <X className="size-3.5" />
+                  </button>
+                )}
+                {drafts.length === 1 && count === 0 && <span className="pr-2" />}
+              </div>
+            );
+          })}
+          <button onClick={addTab} className="inline-flex shrink-0 items-center gap-1 rounded-lg border border-dashed border-ink/40 px-3 text-sm font-semibold hover:bg-card" title="Keep this bill on hold and start one for the next customer">
+            <Plus className="size-4" /> New bill
+          </button>
+        </div>
         <div className="mb-4 flex flex-wrap items-center gap-3">
           <h1 className="text-2xl font-semibold sm:text-3xl">Billing</h1>
           <div className="relative w-full sm:ml-auto sm:w-72">
@@ -323,8 +450,8 @@ export function PosPage() {
       )}
 
       {/* Order ticket */}
-      <aside id="order-ticket" className="flex min-h-0 flex-col border-t bg-steel/60 p-4 sm:p-5 lg:border-l lg:border-t-0">
-        <div className="ticket flex min-h-[420px] flex-1 flex-col px-5 pt-4 lg:min-h-0" style={{ ["--ticket-accent" as string]: "var(--color-ink)" }}>
+      <aside id="order-ticket" className="flex min-h-0 flex-col border-t bg-card px-3 pb-3 pt-2 lg:border-l lg:border-t-0">
+        <div className="flex min-h-[420px] flex-1 flex-col lg:min-h-0">
           <div className="grid grid-cols-2 gap-1 rounded-md bg-muted p-1 font-sans">
             {ORDER_TYPES.map((t) => (
               <button
@@ -406,7 +533,7 @@ export function PosPage() {
             </div>
           )}
 
-          <hr className="ticket-rule my-3" />
+          <hr className="ticket-rule my-2" />
 
           <div className="min-h-0 flex-1 space-y-2 overflow-y-auto">
             {dineIn && openOrder && (
@@ -476,40 +603,65 @@ export function PosPage() {
             ))}
           </div>
 
-          <hr className="ticket-rule my-3" />
-          <div className="space-y-1 text-sm">
-            {!onTable && <Row label="Subtotal" value={formatMoney(subtotal)} />}
-            {(!dineIn || onTable) && (
-              <div className="flex items-center justify-between">
-                <span>Discount ₹</span>
+          <hr className="ticket-rule my-2" />
+          {/* Subtotal and discount share a line; the total and how it's paid share the next. */}
+          {(!onTable || !dineIn) && (
+            <div className="flex items-center justify-between gap-2 text-sm">
+              {!onTable ? (
+                <span className="text-muted-foreground">
+                  Subtotal <span className="tabular">{formatMoney(subtotal)}</span>
+                </span>
+              ) : (
+                <span />
+              )}
+              {(!dineIn || onTable) && (
+                <label className="flex items-center gap-1.5">
+                  Discount ₹
+                  <Input
+                    className="h-7 w-20 text-right font-mono"
+                    inputMode="decimal"
+                    value={discount}
+                    onChange={(e) => setDiscount(e.target.value.replace(/[^\d.]/g, ""))}
+                    aria-label="Discount in rupees"
+                  />
+                </label>
+              )}
+            </div>
+          )}
+          {onTable && (
+            <div className="flex items-center justify-end gap-1.5 text-sm">
+              <label className="flex items-center gap-1.5">
+                Discount ₹
                 <Input
-                  className="h-7 w-24 text-right font-mono"
+                  className="h-7 w-20 text-right font-mono"
                   inputMode="decimal"
                   value={discount}
                   onChange={(e) => setDiscount(e.target.value.replace(/[^\d.]/g, ""))}
                   aria-label="Discount in rupees"
                 />
+              </label>
+            </div>
+          )}
+          {/* A table shows one running total: what's on it plus whatever is being added. */}
+          <div className="mt-1.5 flex items-center justify-between gap-3">
+            <div className="leading-tight">
+              <p className="text-[11px] uppercase tracking-wider text-muted-foreground">{onTable ? "Table total" : "Total"}</p>
+              <p className="tabular text-xl font-bold">{formatMoney(onTable ? tableTotal : total)}</p>
+            </div>
+            {(!dineIn || openOrder) && (
+              <div className="grid grid-cols-3 gap-1 font-sans">
+                {PAYMENT_MODES.map((m) => (
+                  <button
+                    key={m}
+                    onClick={() => setPaymentMode(m)}
+                    className={cn("rounded border px-2.5 py-1.5 text-xs uppercase", paymentMode === m ? "border-ink bg-ink text-white" : "bg-card")}
+                  >
+                    {m}
+                  </button>
+                ))}
               </div>
             )}
-            {/* A table shows one running total: what's on it plus whatever is being added. */}
-            <div className="flex justify-between pt-1 text-lg font-bold">
-              <span>{onTable ? "Table total" : "Total"}</span>
-              <span>{formatMoney(onTable ? tableTotal : total)}</span>
-            </div>
           </div>
-          {(!dineIn || openOrder) && (
-          <div className="mt-3 grid grid-cols-3 gap-1 font-sans">
-            {PAYMENT_MODES.map((m) => (
-              <button
-                key={m}
-                onClick={() => setPaymentMode(m)}
-                className={cn("rounded border py-1.5 text-sm uppercase", paymentMode === m ? "border-ink bg-ink text-white" : "bg-card")}
-              >
-                {m}
-              </button>
-            ))}
-          </div>
-          )}
           {onTable && paymentMode === "upi" && (
             <div className="mt-2 space-y-1 font-sans text-sm">
               <div className="flex items-center justify-between">
@@ -528,16 +680,6 @@ export function PosPage() {
               </p>
             </div>
           )}
-          <div className="mb-2 mt-3 flex gap-5 font-sans text-sm">
-            <Label className="flex items-center gap-2 font-normal">
-              <Checkbox checked={printKot} onCheckedChange={(v) => setPrintKot(v === true)} /> Print KOT
-            </Label>
-            {!dineIn && (
-              <Label className="flex items-center gap-2 font-normal">
-                <Checkbox checked={printBill} onCheckedChange={(v) => setPrintBill(v === true)} /> Print bill
-              </Label>
-            )}
-          </div>
         </div>
         {dineIn && openOrder && (
           <div className="mt-3 space-y-2 font-sans">
@@ -576,15 +718,6 @@ export function PosPage() {
           </Button>
         )}
       </aside>
-    </div>
-  );
-}
-
-function Row({ label, value }: { label: string; value: string }) {
-  return (
-    <div className="flex justify-between">
-      <span>{label}</span>
-      <span>{value}</span>
     </div>
   );
 }
