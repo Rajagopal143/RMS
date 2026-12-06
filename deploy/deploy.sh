@@ -11,6 +11,7 @@
 # Options:  --admin-email you@example.com   login email for the platform admin (first deploy only)
 #           --branch production             which branch to deploy
 #           --email you@example.com         contact email for the certificate (optional)
+#           --site                          with --domain: the website (site/) on the domain, the admin app on admin.<domain>
 #           --force                         skip the check that the domain already points at this server
 set -euo pipefail
 
@@ -22,6 +23,7 @@ DOMAIN=""
 ADMIN_EMAIL=""
 CERT_EMAIL=""
 FORCE=0
+SITE=0
 
 while [ $# -gt 0 ]; do
   case "$1" in
@@ -29,6 +31,7 @@ while [ $# -gt 0 ]; do
     --admin-email) ADMIN_EMAIL="${2:?--admin-email needs a value}"; shift 2 ;;
     --email) CERT_EMAIL="${2:?--email needs a value}"; shift 2 ;;
     --branch) BRANCH="${2:?--branch needs a value}"; shift 2 ;;
+    --site) SITE=1; shift ;;
     --force) FORCE=1; shift ;;
     -h|--help) sed -n '2,15p' "$0"; exit 0 ;;
     *) echo "Unknown option: $1 (see --help)"; exit 1 ;;
@@ -37,8 +40,14 @@ done
 
 say() { printf '\n\033[1m==> %s\033[0m\n' "$*"; }
 ENV_FILE="$APP_DIR/.env"
-ADMIN_NAME=""; WORKER_NAME=""; API_NAME=""
-[ -n "$DOMAIN" ] && { ADMIN_NAME="$DOMAIN"; WORKER_NAME="worker.$DOMAIN"; API_NAME="api.$DOMAIN"; }
+ADMIN_NAME=""; WORKER_NAME=""; API_NAME=""; SITE_NAME=""; CERT_NAME=""
+[ -n "$DOMAIN" ] && { ADMIN_NAME="$DOMAIN"; WORKER_NAME="worker.$DOMAIN"; API_NAME="api.$DOMAIN"; CERT_NAME="$DOMAIN"; }
+# --site: the promo site (site/) is on the domain itself and the admin app moves to admin.<domain>.
+# The certificate keeps the domain's name, so an existing one is extended, not replaced.
+if [ "$SITE" = 1 ]; then
+  [ -n "$DOMAIN" ] || { echo "--site needs --domain"; exit 1; }
+  SITE_NAME="$DOMAIN"; ADMIN_NAME="admin.$DOMAIN"
+fi
 
 sudo -n true 2>/dev/null || { echo "This needs a user with sudo (the default 'ubuntu' user has it)."; exit 1; }
 export DEBIAN_FRONTEND=noninteractive
@@ -100,7 +109,7 @@ points_here() { [ "$(getent ahostsv4 "$1" 2>/dev/null | awk 'NR==1{print $1}')" 
 if [ -n "$DOMAIN" ]; then
   say "Checking DNS for $DOMAIN (this server is $IP)"
   missing=0
-  for name in "$ADMIN_NAME" "$WORKER_NAME"; do
+  for name in $SITE_NAME "$ADMIN_NAME" "$WORKER_NAME"; do
     if points_here "$name"; then echo "  ok      $name"; else echo "  MISSING $name (needs an A record for $IP)"; missing=1; fi
   done
   if [ "$missing" = 1 ] && [ "$FORCE" = 0 ]; then
@@ -134,9 +143,10 @@ pnpm install --frozen-lockfile
 if [ -n "$API_NAME" ]; then export VITE_API_ORIGIN="https://$API_NAME"; else unset VITE_API_ORIGIN; fi
 pnpm --filter admin build
 pnpm --filter worker build
-sudo mkdir -p "$WEB_DIR/admin" "$WEB_DIR/worker" /var/www/certbot
+sudo mkdir -p "$WEB_DIR/admin" "$WEB_DIR/worker" /var/www/certbot /var/www/rms-downloads
 sudo rsync -a --delete apps/admin/dist/ "$WEB_DIR/admin/"
 sudo rsync -a --delete apps/worker/dist/ "$WEB_DIR/worker/"
+if [ "$SITE" = 1 ]; then sudo mkdir -p "$WEB_DIR/site" && sudo rsync -a --delete --exclude downloads site/ "$WEB_DIR/site/"; fi
 
 say "Applying database migrations"
 (
@@ -235,6 +245,14 @@ location / {
     proxy_set_header X-Forwarded-Proto $scheme;
 }
 NGINX
+  # The promo site: plain files. The installers live outside the repo, in /var/www/rms-downloads.
+  sudo tee /etc/nginx/snippets/rms-promo.conf >/dev/null <<'NGINX'
+location /.well-known/acme-challenge/ { root /var/www/certbot; }
+location /downloads/ { alias /var/www/rms-downloads/; add_header Content-Disposition attachment; }
+location /assets/ { add_header Cache-Control "public, max-age=2592000"; try_files $uri =404; }
+location = /index.html { add_header Cache-Control "no-cache"; }
+location / { try_files $uri $uri/ =404; }
+NGINX
 }
 
 write_http_site() { # plain http: admin on 80, worker on 8080 (or both names on 80 when a domain is set)
@@ -255,6 +273,17 @@ server {
     include snippets/rms-site.conf;
 }
 NGINX
+    if [ "$SITE" = 1 ]; then
+      sudo tee -a /etc/nginx/sites-available/rms >/dev/null <<NGINX
+server {
+    listen 80;
+    listen [::]:80;
+    server_name $SITE_NAME;
+    root $WEB_DIR/site;
+    include snippets/rms-promo.conf;
+}
+NGINX
+    fi
     if [ -n "$API_NAME" ]; then
       sudo tee -a /etc/nginx/sites-available/rms >/dev/null <<NGINX
 server {
@@ -286,7 +315,7 @@ NGINX
 }
 
 write_https_site() {
-  local cert="/etc/letsencrypt/live/$ADMIN_NAME"
+  local cert="/etc/letsencrypt/live/$CERT_NAME"
   sudo tee /etc/nginx/sites-available/rms >/dev/null <<NGINX
 server {
     listen 80 default_server;
@@ -318,6 +347,21 @@ server {
     include snippets/rms-site.conf;
 }
 NGINX
+  if [ "$SITE" = 1 ]; then
+    sudo tee -a /etc/nginx/sites-available/rms >/dev/null <<NGINX
+server {
+    listen 443 ssl http2;
+    listen [::]:443 ssl http2;
+    server_name $SITE_NAME;
+    ssl_certificate $cert/fullchain.pem;
+    ssl_certificate_key $cert/privkey.pem;
+    ssl_protocols TLSv1.2 TLSv1.3;
+    add_header Strict-Transport-Security "max-age=31536000" always;
+    root $WEB_DIR/site;
+    include snippets/rms-promo.conf;
+}
+NGINX
+  fi
   if [ -n "$API_NAME" ]; then
     sudo tee -a /etc/nginx/sites-available/rms >/dev/null <<NGINX
 server {
@@ -342,12 +386,14 @@ sudo rm -f /etc/nginx/sites-enabled/default
 sudo ln -sf /etc/nginx/sites-available/rms /etc/nginx/sites-enabled/rms
 if [ -n "$DOMAIN" ]; then
   # Plain http only for the very first certificate: a site already on https stays on it throughout.
-  sudo test -f "/etc/letsencrypt/live/$ADMIN_NAME/fullchain.pem" || write_http_site
+  sudo test -f "/etc/letsencrypt/live/$CERT_NAME/fullchain.pem" || write_http_site
   sudo systemctl enable --now nginx >/dev/null 2>&1; reload_nginx
   say "Getting the https certificate"
   contact=(--register-unsafely-without-email)
   [ -n "$CERT_EMAIL" ] && contact=(-m "$CERT_EMAIL")
-  names=(-d "$ADMIN_NAME" -d "$WORKER_NAME")
+  names=(-d "$DOMAIN")
+  [ "$SITE" = 1 ] && names+=(-d "$ADMIN_NAME")
+  names+=(-d "$WORKER_NAME")
   [ -n "$API_NAME" ] && names+=(-d "$API_NAME")
   sudo certbot certonly --webroot -w /var/www/certbot "${names[@]}" \
     --non-interactive --agree-tos "${contact[@]}" --keep-until-expiring --expand
@@ -367,6 +413,7 @@ printf '# Database backup at 02:30 India time (21:00 UTC). Keeps two weeks in %s
 
 say "Done"
 if [ -n "$DOMAIN" ]; then
+  [ "$SITE" = 1 ] && echo "  Website and downloads:     https://$SITE_NAME"
   echo "  Admin and billing:         https://$ADMIN_NAME"
   echo "  Waiters, kitchen, packing: https://$WORKER_NAME"
   if [ -n "$API_NAME" ]; then echo "  API:                       https://$API_NAME"; fi

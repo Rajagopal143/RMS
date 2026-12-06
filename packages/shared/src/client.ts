@@ -20,10 +20,14 @@ function safeSet(key: string, value: string | null) {
   }
 }
 
+/** Where the installed desktop app (loaded from a file, so it has no host of its own) connects until told otherwise. */
+const DESKTOP_SERVER = String((import.meta as unknown as { env?: { VITE_DESKTOP_SERVER?: string } }).env?.VITE_DESKTOP_SERVER ?? "https://api.rms.makeyourb.com");
+
 /** Host running the API/WS services. Defaults to the host serving this page (LAN tablets). */
 export function getServerHost(): string {
   const saved = safeGet(SERVER_KEY);
   if (saved) return saved;
+  if (typeof location !== "undefined" && location.protocol === "file:") return DESKTOP_SERVER;
   const host = typeof location !== "undefined" ? location.hostname : "";
   return host || "localhost";
 }

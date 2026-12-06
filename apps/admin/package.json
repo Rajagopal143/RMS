@@ -1,7 +1,7 @@
 {
   "name": "admin",
   "private": true,
-  "version": "0.0.0",
+  "version": "1.0.0",
   "type": "module",
   "scripts": {
     "dev": "vite",
@@ -9,31 +9,76 @@
     "lint": "eslint .",
     "preview": "vite preview",
     "desktop": "electron .",
-    "desktop:dev": "concurrently -k -n vite,electron \"vite\" \"wait-on tcp:5173 && electron .\""
+    "desktop:dev": "concurrently -k -n vite,electron \"vite\" \"wait-on tcp:5173 && electron .\"",
+    "desktop:pack": "vite build && electron-builder"
   },
-  "dependencies": {
+  "description": "RMS Admin: billing, tables, reports and printing",
+  "author": "RMS",
+  "homepage": "https://rms.makeyourb.com",
+  "build": {
+    "appId": "com.rms.admin",
+    "productName": "RMS Admin",
+    "directories": {
+      "output": "release",
+      "buildResources": "public"
+    },
+    "files": [
+      "electron/**",
+      "dist/**",
+      "package.json"
+    ],
+    "artifactName": "RMS-Admin-${version}-${os}-${arch}.${ext}",
+    "mac": {
+      "category": "public.app-category.business",
+      "icon": "public/icon-512.png",
+      "target": [
+        "dmg",
+        "zip"
+      ]
+    },
+    "win": {
+      "icon": "public/icon-512.png",
+      "target": [
+        "nsis"
+      ],
+      "signAndEditExecutable": false
+    },
+    "nsis": {
+      "oneClick": false,
+      "allowToChangeInstallationDirectory": true
+    },
+    "linux": {
+      "icon": "public/icon-512.png",
+      "category": "Office",
+      "maintainer": "RMS <noreply@rms.makeyourb.com>",
+      "target": [
+        "AppImage",
+        "deb"
+      ]
+    }
+  },
+  "devDependencies": {
     "@fontsource-variable/bricolage-grotesque": "^5.2.10",
     "@fontsource-variable/figtree": "^5.2.10",
     "@fontsource-variable/jetbrains-mono": "^5.2.8",
     "@google/genai": "^3.7.0",
-    "@workspace/shared": "workspace:*",
-    "@workspace/ui": "workspace:*",
-    "lucide-react": "^0.563.0",
-    "react": "^19.2.4",
-    "react-dom": "^19.2.4",
-    "react-router": "^7.9.4",
-    "recharts": "2.15.4",
-    "sonner": "^2.0.7"
-  },
-  "devDependencies": {
     "@types/node": "^25.2.2",
     "@types/react": "^19.2.13",
     "@types/react-dom": "^19.2.3",
     "@vitejs/plugin-react": "^5.1.3",
     "@workspace/eslint-config": "workspace:*",
+    "@workspace/shared": "workspace:*",
+    "@workspace/ui": "workspace:*",
     "concurrently": "^9.2.1",
     "electron": "^38.2.0",
+    "electron-builder": "^26.18.0",
     "eslint": "^10.0.0",
+    "lucide-react": "^0.563.0",
+    "react": "^19.2.4",
+    "react-dom": "^19.2.4",
+    "react-router": "^7.9.4",
+    "recharts": "2.15.4",
+    "sonner": "^2.0.7",
     "typescript": "~5.9.3",
     "vite": "^7.3.1",
     "wait-on": "^8.0.5"

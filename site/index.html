@@ -1,0 +1,290 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>RMS — billing, kitchen and tables for restaurants</title>
+  <meta name="description" content="RMS is restaurant software for billing, table service and the kitchen. Cooks see only their own foods, waiters order from their phones, and the owner sees the day on one screen. Download for Windows, Mac or Linux, or open it in your browser." />
+  <meta name="theme-color" content="#16191d" />
+  <meta property="og:title" content="RMS — every order finds its cook" />
+  <meta property="og:description" content="Billing, kitchen and table service for restaurants. Windows, Mac, Linux, phone and browser." />
+  <meta property="og:image" content="assets/shots/dashboard.jpg" />
+  <link rel="icon" href="assets/favicon.png" />
+  <link rel="apple-touch-icon" href="assets/apple-touch-icon.png" />
+  <link rel="preload" href="assets/fonts/bricolage-grotesque-latin-wght-normal.woff2" as="font" type="font/woff2" crossorigin />
+  <link rel="preload" href="assets/fonts/figtree-latin-wght-normal.woff2" as="font" type="font/woff2" crossorigin />
+  <link rel="stylesheet" href="styles.css" />
+</head>
+<body>
+  <a class="skip" href="#main">Skip to content</a>
+
+  <header class="top" id="top-bar">
+    <div class="wrap top-row">
+      <a class="brand" href="#top" aria-label="RMS home">
+        <img src="assets/icon-192.png" alt="" width="34" height="34" />
+        <span>RMS</span>
+      </a>
+      <nav class="nav" aria-label="Main">
+        <a href="#flow">How it works</a>
+        <a href="#kitchen">Kitchen</a>
+        <a href="#screens">Screens</a>
+        <a href="#get">Get the app</a>
+      </nav>
+      <a class="btn btn-turmeric btn-small" href="#get">Download</a>
+    </div>
+  </header>
+
+  <main id="main">
+    <!-- ───────────── Hero: the product, in 3D ───────────── -->
+    <section class="hero" id="top">
+      <div class="wrap hero-grid">
+        <div class="hero-copy">
+          <h1>Every order finds its cook.</h1>
+          <p class="lead">
+            RMS sends each food to the cook who makes it, lets waiters order from their phones, and gives the
+            counter one bill per table. Nothing to shout across the kitchen.
+          </p>
+          <div class="hero-actions">
+            <a class="btn btn-turmeric btn-big" id="hero-download" href="#get"><span data-os-label>Download the app</span></a>
+            <a class="btn btn-ghost btn-big" href="https://admin.rms.makeyourb.com" target="_blank" rel="noopener">Open in browser</a>
+          </div>
+          <p class="fine" id="hero-note">For Windows, Mac and Linux. Or use it in any browser: nothing to install.</p>
+        </div>
+
+        <div class="stage" id="stage" aria-label="RMS on a computer and two phones">
+          <div class="scene" id="scene">
+            <div class="device laptop">
+              <div class="bar"><i></i><i></i><i></i><span>RMS · Sales report</span></div>
+              <img src="assets/shots/dashboard.jpg" alt="The RMS sales report: profit, sales, expenses and a chart of the last 14 days" width="1800" height="1125" />
+            </div>
+            <div class="device phone phone-a">
+              <img src="assets/shots/cook.jpg" alt="The cook's screen: Veg Fried Rice for three tables, with buttons for how many were made" width="780" height="1688" />
+            </div>
+            <div class="device phone phone-b">
+              <img src="assets/shots/waiter.jpg" alt="The waiter's screen: ten tables with their bills and food ready to serve" width="739" height="1600" />
+            </div>
+            <div class="shadow-floor"></div>
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <!-- ───────────── How a meal flows ───────────── -->
+    <section class="flow" id="flow">
+      <div class="wrap">
+        <h2 class="big">From the table to the bill, without anyone walking to anyone.</h2>
+        <ol class="steps">
+          <li>
+            <span class="num">1</span>
+            <h3>The order</h3>
+            <p>A waiter picks the table on their phone, or the cashier makes a bill. A table stays open, so later rounds join the same bill. One table can hold several bills.</p>
+          </li>
+          <li>
+            <span class="num">2</span>
+            <h3>The kitchen</h3>
+            <p>Every food belongs to a category and every cook has categories. A cook sees only their own foods, in the order asked for, with the tables wanting them in small.</p>
+          </li>
+          <li>
+            <span class="num">3</span>
+            <h3>Handover</h3>
+            <p>Cooked takeaway goes to packing to be checked off. Table food goes back to the waiter, who is alerted the moment it's ready.</p>
+          </li>
+          <li>
+            <span class="num">4</span>
+            <h3>The bill</h3>
+            <p>Pick cash, UPI or card, apply a discount, print the bill, and the table is free. Edit any bill later, paid ones too.</p>
+          </li>
+        </ol>
+      </div>
+    </section>
+
+    <!-- ───────────── The kitchen: live demo ───────────── -->
+    <section class="kitchen" id="kitchen">
+      <div class="wrap kitchen-grid">
+        <div class="kitchen-copy">
+          <h2 class="big">A cook screen that thinks in pans, not tickets.</h2>
+          <p>
+            Five fried rice orders aren't five jobs. RMS puts the same food on one line and shows the cook what to
+            make now, with the total still pending underneath. They mark how many came out of the pan, and the
+            oldest orders are marked first.
+          </p>
+          <p>
+            Swipe or tap to finish. A Bluetooth headphone or keypad does it hands-free: one press finishes the top
+            food, a double press brings it back.
+          </p>
+          <p class="try">Try it. This is the real screen. <span aria-hidden="true">→</span></p>
+        </div>
+
+        <div class="cook-wrap">
+          <article class="cook" id="cook">
+            <header class="cook-head">
+              <span class="cook-cat">Kadai</span>
+              <span class="cook-wait" id="cook-wait">3 orders waiting</span>
+            </header>
+            <div class="cook-main">
+              <div class="cook-big" id="cook-big" aria-live="polite">1<small>×</small></div>
+              <div class="cook-info">
+                <h3 id="cook-name">Veg Fried Rice</h3>
+                <ul class="tags" id="cook-tags" aria-label="Tables wanting it">
+                  <li class="first">T7</li><li>T9</li><li>T10</li>
+                </ul>
+              </div>
+            </div>
+            <button class="btn btn-basil btn-block" id="cook-finish" type="button">Finish 1</button>
+            <div class="cook-made" id="cook-made">
+              <p><span>How many made?</span> <b id="cook-total">Total pending 3</b></p>
+              <div class="made-row" id="cook-buttons"></div>
+            </div>
+            <div class="cook-done" id="cook-done" hidden>
+              <p>All caught up.</p>
+              <button class="btn btn-line" id="cook-reset" type="button">Send three more orders</button>
+            </div>
+          </article>
+        </div>
+      </div>
+    </section>
+
+    <!-- ───────────── Screens: exploded 3D stack ───────────── -->
+    <section class="screens" id="screens">
+      <div class="wrap screens-grid">
+        <div class="screens-copy">
+          <h2 class="big big-light">One system. Three kinds of screens.</h2>
+          <ul class="legend" id="legend">
+            <li data-layer="0"><b>The counter</b><span>Bills, tables, live orders and printing. Windows, Mac, Linux or browser.</span></li>
+            <li data-layer="1"><b>The floor</b><span>Waiters see every table and bill on their phone, and the food ready to carry.</span></li>
+            <li data-layer="2"><b>The owner</b><span>Sales against expenses, profit and loss by day, busy hours and best sellers.</span></li>
+          </ul>
+        </div>
+        <div class="explode" id="explode" aria-label="The counter, floor and owner screens in layers">
+          <div class="layer l0"><img src="assets/shots/tables.jpg" alt="The tables screen: every table with its bill and kitchen progress" width="1800" height="625" loading="lazy" /></div>
+          <div class="layer l1"><img src="assets/shots/waiter.jpg" alt="The waiter's phone screen" width="739" height="1600" loading="lazy" /></div>
+          <div class="layer l2"><img src="assets/shots/dashboard.jpg" alt="The owner's sales report" width="1800" height="1125" loading="lazy" /></div>
+        </div>
+      </div>
+    </section>
+
+    <!-- ───────────── Features ───────────── -->
+    <section class="features" id="features">
+      <div class="wrap">
+        <h2 class="big">Made for the people who actually run a restaurant.</h2>
+        <div class="grid">
+          <article class="feature-card">
+            <h3>Waiters order from their phone</h3>
+            <p>Pick a table, tap the foods, send. Change or remove a food before it's cooked. Alerts ring and vibrate when food is ready.</p>
+          </article>
+          <article class="feature-card">
+            <h3>Billing and printing</h3>
+            <p>Bills and kitchen tickets print over USB, network (ESC/POS) or Bluetooth from the desktop app. In a browser, they open the print dialog.</p>
+          </article>
+          <article class="feature-card">
+            <h3>Reports you can read</h3>
+            <p>Sales against expenses, profit and loss by day, the busy hours, best sellers and where the money went. Daily and monthly, in colour.</p>
+          </article>
+          <article class="feature-card">
+            <h3>Talk to RMS</h3>
+            <p>A voice assistant for owners and managers takes orders, adds expenses and foods, and answers questions. It even reads a photo of a grocery bill.</p>
+          </article>
+          <article class="feature-card">
+            <h3>Staff, attendance and salaries</h3>
+            <p>Check in from the phone, mark half days and leave, pay by month or by day. A paid salary becomes an expense by itself.</p>
+          </article>
+          <article class="feature-card">
+            <h3>Many restaurants, one platform</h3>
+            <p>Run it as a subscription: plans, staff limits, feature switches and usage billing for every restaurant you host.</p>
+          </article>
+        </div>
+      </div>
+    </section>
+
+    <!-- ───────────── Get the app ───────────── -->
+    <section class="get" id="get">
+      <div class="wrap">
+        <h2 class="big big-light">Put it on the counter computer. Put it on every phone.</h2>
+
+        <div class="get-grid">
+          <div class="desk">
+            <h3>Desktop app <span class="sub">for the counter, with printing</span></h3>
+            <div class="os-list" id="os-list">
+              <!-- Cards are built by script.js from the list at the top of that file. -->
+              <noscript>
+                <ul>
+                  <li><a href="downloads/RMS-Admin-Setup.exe">Windows (.exe)</a></li>
+                  <li><a href="downloads/RMS-Admin-mac-arm64.dmg">macOS Apple Silicon (.dmg)</a></li>
+                  <li><a href="downloads/RMS-Admin-mac-x64.dmg">macOS Intel (.dmg)</a></li>
+                  <li><a href="downloads/RMS-Admin.AppImage">Linux (.AppImage)</a></li>
+                </ul>
+              </noscript>
+            </div>
+            <p class="fine fine-light">
+              It connects to RMS by itself: open it and sign in. The first time, your computer may ask you to confirm you trust the app, because it isn't code-signed yet.
+            </p>
+          </div>
+
+          <div class="qr-box">
+            <h3>On a phone? Scan.</h3>
+            <div class="qr-pair">
+              <figure class="qr">
+                <a href="https://worker.rms.makeyourb.com" target="_blank" rel="noopener" aria-label="Open the phone app">
+                  <img src="qr/phone.svg" alt="QR code for the RMS phone app" width="168" height="168" />
+                </a>
+                <figcaption>
+                  <b>Get the phone app</b>
+                  <span>For waiters, cooks and packing. Android: menu → Install app. iPhone: Share → Add to Home Screen.</span>
+                </figcaption>
+              </figure>
+              <figure class="qr">
+                <a href="https://admin.rms.makeyourb.com" target="_blank" rel="noopener" aria-label="Open RMS in your browser">
+                  <img src="qr/browser.svg" alt="QR code to open RMS in a browser" width="168" height="168" />
+                </a>
+                <figcaption>
+                  <b>View in browser</b>
+                  <span>Billing, tables, menu and reports for the owner and cashier. Nothing to install.</span>
+                </figcaption>
+              </figure>
+            </div>
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <!-- ───────────── Questions ───────────── -->
+    <section class="faq" id="faq">
+      <div class="wrap faq-grid">
+        <h2 class="big">Questions</h2>
+        <div class="faq-list">
+          <details>
+            <summary>Do I need the desktop app?</summary>
+            <p>Only for printing. The app talks to USB, network and Bluetooth printers directly. Everything else works in a browser.</p>
+          </details>
+          <details>
+            <summary>Which printers work?</summary>
+            <p>Thermal receipt printers that speak ESC/POS over USB, network (port 9100) or Bluetooth serial, plus any printer installed on the computer.</p>
+          </details>
+          <details>
+            <summary>Do the phones vibrate when food is ready?</summary>
+            <p>Android does. An iPhone can't vibrate from a web page, so add RMS to the Home Screen and allow notifications: they ring and vibrate even when it's locked.</p>
+          </details>
+          <details>
+            <summary>Can I run more than one restaurant?</summary>
+            <p>Yes. Each restaurant has its own menu, tables, staff and data. The platform owner sets plans, staff limits and feature switches for all of them.</p>
+          </details>
+          <details>
+            <summary>What does the voice assistant send to Google?</summary>
+            <p>The audio, and the restaurant data it looks up while answering. It is for the owner and managers only, and nothing changes without confirmation.</p>
+          </details>
+        </div>
+      </div>
+    </section>
+  </main>
+
+  <footer class="foot">
+    <div class="wrap foot-row">
+      <a class="brand brand-light" href="#top"><img src="assets/icon-192.png" alt="" width="30" height="30" /><span>RMS</span></a>
+      <p>Billing, kitchen and tables for restaurants.</p>
+      <p><a href="https://admin.rms.makeyourb.com" target="_blank" rel="noopener">Sign in</a></p>
+    </div>
+  </footer>
+
+  <script src="script.js" defer></script>
+</body>
+</html>
