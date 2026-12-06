@@ -14,10 +14,10 @@ const DOWNLOADS = [
   {
     id: "mac",
     name: "macOS",
-    meta: "Two files: pick the one for your Mac (Apple menu → About This Mac)",
+    meta: "Pick your Mac's chip: Apple menu → About This Mac. The wrong one shows a crossed-out icon.",
     files: [
-      { label: "Apple Silicon (M1 to M4)", file: "downloads/RMS-Admin-mac-arm64.dmg" },
-      { label: "Intel Mac", file: "downloads/RMS-Admin-mac-x64.dmg" },
+      { label: "Apple Silicon (M1 to M4)", file: "downloads/RMS-Admin-mac-arm64.dmg", arch: "arm64" },
+      { label: "Intel Mac", file: "downloads/RMS-Admin-mac-x64.dmg", arch: "x64" },
     ],
     icon: '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M5 5.5A1.5 1.5 0 0 1 6.5 4h11A1.5 1.5 0 0 1 19 5.5V15H5zM3 16.5h18v.7A1.8 1.8 0 0 1 19.2 19H4.8A1.8 1.8 0 0 1 3 17.2z"/></svg>',
   },
@@ -49,8 +49,18 @@ function detectOS() {
 }
 const OS = detectOS();
 
+/* Chrome and Edge can say whether this Mac is Apple Silicon or Intel. Safari can't, so both files stay equal there. */
+async function macChip() {
+  try {
+    const v = await navigator.userAgentData?.getHighEntropyValues?.(["architecture"]);
+    if (v?.architecture) return v.architecture === "arm" ? "arm64" : "x64";
+  } catch {}
+  return "";
+}
+
 /* ── Download cards ── */
-function buildDownloads() {
+async function buildDownloads() {
+  const chip = OS === "mac" ? await macChip() : "";
   const list = $("#os-list");
   if (!list) return;
   list.innerHTML = "";
@@ -67,7 +77,9 @@ function buildDownloads() {
       a.href = f.file;
       a.setAttribute("download", "");
       a.textContent = f.label;
-      a.className = i === 0 ? "btn btn-turmeric btn-small" : "btn btn-line";
+      const primary = f.arch ? f.arch === chip : i === 0; // two Mac files: neither stands out until we know the chip
+      a.className = primary ? "btn btn-turmeric btn-small" : "btn btn-line";
+      if (f.arch && chip && f.arch === chip) a.textContent = f.label + " · for your Mac";
       links.append(a);
       // A file that isn't on the server yet shows "Coming soon" instead of a broken download.
       fetch(f.file, { method: "HEAD" })
