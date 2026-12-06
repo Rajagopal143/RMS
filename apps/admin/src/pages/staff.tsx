@@ -16,6 +16,7 @@ import { ErrorNote, FormField, PageHeader, ColorDot } from "../components/bits";
 interface Draft {
   id?: number;
   name: string;
+  username: string;
   email: string;
   password: string;
   role: StaffRole;
@@ -47,12 +48,14 @@ export function StaffPage() {
     setBusy(true);
     const body: Record<string, unknown> = {
       name: draft.name,
-      email: draft.email,
+      username: draft.username.trim(),
+      email: draft.email.trim(),
       role: draft.role,
       categoryIds: draft.role === "cook" ? draft.categoryIds : [],
       isActive: draft.isActive,
     };
     if (draft.password) body.password = draft.password;
+    if (!draft.username.trim()) delete body.username;
     try {
       if (draft.id) await api(`/staff/${draft.id}`, { method: "PATCH", body });
       else await api("/staff", { method: "POST", body });
@@ -72,7 +75,7 @@ export function StaffPage() {
         title="Staff logins"
         description={`Every worker gets their own login. Cooks and packing staff sign in on the kitchen screen at http://${getServerHost()}:5174.`}
         actions={
-          <Button onClick={() => setDraft({ name: "", email: "", password: "", role: "cook", categoryIds: [], isActive: true })}>
+          <Button onClick={() => setDraft({ name: "", username: "", email: "", password: "", role: "cook", categoryIds: [], isActive: true })}>
             <Plus /> Add login
           </Button>
         }
@@ -88,7 +91,7 @@ export function StaffPage() {
           <TableHeader>
             <TableRow>
               <TableHead>Name</TableHead>
-              <TableHead>Email</TableHead>
+              <TableHead>Username</TableHead>
               <TableHead>Role</TableHead>
               <TableHead>Food categories</TableHead>
               <TableHead>Status</TableHead>
@@ -102,7 +105,10 @@ export function StaffPage() {
               return (
                 <TableRow key={s.id} className={s.isActive ? "" : "opacity-50"}>
                   <TableCell className="font-medium">{s.name}</TableCell>
-                  <TableCell className="text-muted-foreground">{s.email}</TableCell>
+                  <TableCell>
+                    <span className="font-mono text-sm">{s.username ?? <span className="font-sans text-muted-foreground">signs in by email</span>}</span>
+                    {s.email && <span className="block text-xs text-muted-foreground">{s.email}</span>}
+                  </TableCell>
                   <TableCell>{ROLE_LABEL[s.role]}</TableCell>
                   <TableCell>
                     {cats.length > 0 ? (
@@ -127,7 +133,7 @@ export function StaffPage() {
                         variant="ghost"
                         className="size-8"
                         aria-label={`Edit ${s.name}`}
-                        onClick={() => setDraft({ id: s.id, name: s.name, email: s.email, password: "", role: s.role as StaffRole, categoryIds: s.categoryIds, isActive: s.isActive })}
+                        onClick={() => setDraft({ id: s.id, name: s.name, username: s.username ?? "", email: s.email ?? "", password: "", role: s.role as StaffRole, categoryIds: s.categoryIds, isActive: s.isActive })}
                       >
                         <Pencil className="size-4" />
                       </Button>
@@ -188,7 +194,10 @@ export function StaffPage() {
               <FormField label="Name" htmlFor="s-name">
                 <Input id="s-name" value={draft.name} onChange={(e) => setDraft({ ...draft, name: e.target.value })} />
               </FormField>
-              <FormField label="Email (used to sign in)" htmlFor="s-email">
+              <FormField label="Username (used to sign in)" htmlFor="s-user" hint="Letters, numbers, dots, dashes or underscores. At least 3.">
+                <Input id="s-user" autoCapitalize="none" spellCheck={false} autoComplete="off" value={draft.username} onChange={(e) => setDraft({ ...draft, username: e.target.value.toLowerCase().replace(/[^a-z0-9._-]/g, "") })} />
+              </FormField>
+              <FormField label="Email (optional)" htmlFor="s-email">
                 <Input id="s-email" type="email" value={draft.email} onChange={(e) => setDraft({ ...draft, email: e.target.value })} />
               </FormField>
               <FormField label={draft.id ? "New password (leave empty to keep)" : "Password"} htmlFor="s-pass" hint="At least 6 characters.">
@@ -205,7 +214,7 @@ export function StaffPage() {
             </Button>
             <Button
               onClick={save}
-              disabled={busy || !draft?.name.trim() || !draft?.email.trim() || (!draft?.id && draft!.password.length < 6) || (draft?.role === "cook" && draft.categoryIds.length === 0)}
+              disabled={busy || !draft?.name.trim() || (draft?.username.length ?? 0) < 3 && (!draft?.id || !draft.email.trim() || !!draft.username) || (!draft?.id && draft!.password.length < 6) || (draft?.role === "cook" && draft.categoryIds.length === 0)}
             >
               {draft?.id ? "Save login" : "Create login"}
             </Button>

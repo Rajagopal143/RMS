@@ -28,6 +28,8 @@ export interface LiveHandlers {
 export interface LiveConnection {
   sendText(text: string): void;
   sendAudio(base64: string): void;
+  /** A JPEG from readPhoto. */
+  sendImage(base64: string): void;
   respond(responses: FunctionResponse[]): void;
   close(): void;
   /** Lets a new connection carry on the same conversation. */
@@ -82,10 +84,41 @@ export async function connectLive(
   return {
     sendText: (text) => send({ type: "text", text }),
     sendAudio: (data) => send({ type: "audio", data }),
+    sendImage: (data) => send({ type: "image", data }),
     respond: (responses) => send({ type: "toolResponse", responses }),
     close: () => socket.close(),
     resumeHandle: () => handle,
   };
+}
+
+// ---- Photos ----
+
+/** The relay takes a message of up to a megabyte. */
+const LARGEST_PHOTO = 900_000;
+
+/** Shrinks a photo so it travels quickly while small print stays readable. Returns a JPEG data URL. */
+export async function readPhoto(file: File): Promise<string> {
+  const picture = await createImageBitmap(file, { imageOrientation: "from-image" }).catch(() => {
+    throw new Error("That file isn't a photo this browser can open. Try a JPEG or PNG.");
+  });
+  try {
+    for (const [side, quality] of [[2000, 0.82], [1600, 0.75], [1200, 0.7], [900, 0.65]] as const) {
+      const scale = Math.min(1, side / Math.max(picture.width, picture.height));
+      const canvas = document.createElement("canvas");
+      canvas.width = Math.round(picture.width * scale);
+      canvas.height = Math.round(picture.height * scale);
+      const draw = canvas.getContext("2d")!;
+      // JPEG has no see-through: without this a transparent screenshot turns black.
+      draw.fillStyle = "#fff";
+      draw.fillRect(0, 0, canvas.width, canvas.height);
+      draw.drawImage(picture, 0, 0, canvas.width, canvas.height);
+      const url = canvas.toDataURL("image/jpeg", quality);
+      if (url.length < LARGEST_PHOTO) return url;
+    }
+    throw new Error("That photo is too detailed to send. Try cropping it.");
+  } finally {
+    picture.close();
+  }
 }
 
 // ---- Audio ----

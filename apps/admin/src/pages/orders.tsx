@@ -1,8 +1,9 @@
-import { Check, Printer, ReceiptText, X } from "lucide-react";
+import { Check, Pencil, Printer, ReceiptText, X } from "lucide-react";
+import { EditBillButton } from "../components/edit-bill";
 import { toast } from "sonner";
 import { Button } from "@workspace/ui/components/button";
 import { cn } from "@workspace/ui/lib/utils";
-import { api, formatMoney, ORDER_TYPE_LABEL, type Order, type OrderStatus } from "@workspace/shared";
+import { api, formatMoney, ORDER_TYPE_LABEL, type Order, type OrderStatus, tableMark } from "@workspace/shared";
 import { useBootstrap } from "../lib/session";
 import { todayIso, useApi, useRealtime } from "../lib/hooks";
 import { printOrder } from "../lib/print";
@@ -10,8 +11,8 @@ import { ErrorNote, PageHeader, ColorDot, StatusPill, minutesSince } from "../co
 
 /** One row per stage an order passes through, top to bottom. */
 const ROWS: { statuses: OrderStatus[]; title: string; hint: string; accent: string }[] = [
-  { statuses: ["placed"], title: "In queue", hint: "Sent to the cooks, nobody has started yet", accent: "var(--color-steel)" },
-  { statuses: ["cooking"], title: "In kitchen", hint: "At least one food is being cooked", accent: "var(--color-turmeric)" },
+  { statuses: ["placed"], title: "In queue", hint: "Sent to the cooks, nothing cooked yet", accent: "var(--color-steel)" },
+  { statuses: ["cooking"], title: "In kitchen", hint: "Some food is cooked, the rest is still to come", accent: "var(--color-turmeric)" },
   { statuses: ["packing", "serving", "served"], title: "Ready", hint: "Takeaway to pack, table food to serve, tables waiting for the bill", accent: "var(--color-basil)" },
   { statuses: ["completed"], title: "Completed", hint: "Handed over or paid today", accent: "var(--color-ink)" },
 ];
@@ -65,7 +66,7 @@ export function OrdersPage() {
     <div>
       <PageHeader
         title="Live orders"
-        description="Every open order, and today's completed ones, moving down as cooks start and finish each food."
+        description="Every open order, and today's completed ones, moving down as cooks finish each food."
         actions={
           <span className="inline-flex items-center gap-2 text-sm text-muted-foreground">
             <span className={cn("size-2 rounded-full", live ? "bg-basil" : "bg-chili")} />
@@ -91,7 +92,7 @@ export function OrdersPage() {
                     <div className="flex items-baseline justify-between">
                       <span className="tabular text-base font-bold">#{o.orderNo}</span>
                       <span className="text-xs text-muted-foreground">
-                        {o.tableNo ? `Table ${o.tableNo}` : ORDER_TYPE_LABEL[o.type]} · {minutesSince(o.createdAt)}m
+                        {o.tableNo ? `Table ${tableMark(o.tableNo, o.billLabel)}` : ORDER_TYPE_LABEL[o.type]} · {minutesSince(o.createdAt)}m
                       </span>
                     </div>
                     <ul className="mt-2 space-y-0.5">
@@ -110,6 +111,9 @@ export function OrdersPage() {
                     <div className="mt-2 flex items-center justify-between border-t pt-2">
                       <span className="tabular font-semibold">{formatMoney(o.total)}</span>
                       <div className="flex gap-1">
+                        <EditBillButton orderId={o.id} size="icon" variant="ghost" className="size-7" title="Edit bill" aria-label={`Edit bill ${o.orderNo}`}>
+                          <Pencil className="size-3.5" />
+                        </EditBillButton>
                         <Button size="icon" variant="ghost" className="size-7" title="Reprint KOT" onClick={() => reprint(o, { kot: true, bill: false })}>
                           <Printer className="size-3.5" />
                         </Button>

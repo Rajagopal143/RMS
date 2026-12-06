@@ -5,9 +5,10 @@ import "@fontsource-variable/figtree";
 import "@fontsource-variable/jetbrains-mono";
 import "./index.css";
 import { App } from "./app";
-import { registerAlertsWorker } from "./alerts";
+import { armAlerts, registerAlertsWorker } from "./alerts";
 
 void registerAlertsWorker();
+armAlerts();
 
 createRoot(document.getElementById("root")!).render(
   <StrictMode>

@@ -5,6 +5,7 @@
  */
 import {
   api,
+  billName,
   formatMoney,
   monthLabel,
   TAG_COLORS,
@@ -100,6 +101,25 @@ function choice<T extends string>(args: Args, key: string, values: readonly T[],
 }
 
 const strings = (v: unknown): string[] => (Array.isArray(v) ? v.filter((x): x is string => typeof x === "string") : []);
+
+/** The entries of a change that covers several records. */
+function records(v: unknown, most: number, ask: string): Args[] {
+  const found = Array.isArray(v) ? v.filter((x): x is Args => !!x && typeof x === "object") : [];
+  if (found.length === 0) throw new ToolProblem(`Nothing to add. Ask the user: ${ask}`);
+  if (found.length > most) throw new ToolProblem(`At most ${most} at a time. Offer to add them in parts.`);
+  return found;
+}
+
+/** Saves records in turn. If one is refused, says how many are already saved, so none get entered twice. */
+async function oneByOne<T>(items: T[], what: string, save: (item: T) => Promise<unknown>) {
+  for (const [saved, item] of items.entries()) {
+    try {
+      await save(item);
+    } catch (e) {
+      throw new Error(`Saved ${saved} of ${items.length} ${what}, then stopped: ${(e as Error).message}`);
+    }
+  }
+}
 const day = (args: Args, key = "date") => maybeText(args, key) ?? todayIso();
 const month = (args: Args) => maybeText(args, "month") ?? todayIso().slice(0, 7);
 const range = (args: Args) => ({ from: maybeText(args, "from") ?? `${todayIso().slice(0, 7)}-01`, to: maybeText(args, "to") ?? todayIso() });
@@ -138,10 +158,27 @@ async function findOrder(orderNo: unknown) {
   return order;
 }
 
+/** "B", "bill b" or a bill's name. */
+function findBill(table: TableStatus, said: string) {
+  const wanted = said.trim().toLowerCase().replace(/^bill\s*/, "");
+  return find(table.orders, (o) => o.billLabel ?? "A", wanted, `bill on ${table.name}`);
+}
+
+/** The bill meant on a table: the one named, or the only one. */
+function pickBill(table: TableStatus, said: string | undefined): Order {
+  if (!table.orders.length) throw new ToolProblem(`Table ${table.name} has no open bill.`);
+  if (said) return findBill(table, said);
+  if (table.orders.length === 1) return table.orders[0]!;
+  throw new ToolProblem(`Table ${table.name} has ${table.orders.length} bills: ${table.orders.map((o) => `${billName(o)} ${formatMoney(o.total)}`).join(", ")}. Ask which one.`);
+}
+
+const billParam = str("Which bill of the table, e.g. B or a name; leave out when the table has one");
+
 const briefOrder = (o: Order) => ({
   orderNo: o.orderNo,
   type: o.type,
   table: o.tableNo,
+  bill: o.billLabel,
   status: o.status,
   totalRupees: rupees(o.total),
   payment: o.paymentMode,
@@ -190,11 +227,11 @@ export const TOOLS: Tool[] = [
   },
   {
     name: "get_tables",
-    description: "What is at every table now: empty, or its open order.",
+    description: "What is at every table now: empty, or its open bills (a table can have several).",
     roles: ALL,
     feature: "tables",
     kind: "read",
-    run: async () => (await api<TableStatus[]>("/tables/status")).map((t) => ({ table: t.name, seats: t.seats, order: t.order ? briefOrder(t.order) : null })),
+    run: async () => (await api<TableStatus[]>("/tables/status")).map((t) => ({ table: t.name, seats: t.seats, bills: t.orders.map(briefOrder) })),
   },
   {
     name: "list_orders",
@@ -272,7 +309,7 @@ export const TOOLS: Tool[] = [
     kind: "read",
     run: async () => {
       const [staff, b] = await Promise.all([api<StaffMember[]>("/staff"), bootstrap()]);
-      return staff.map((s) => ({ name: s.name, email: s.email, role: s.role, active: s.isActive, categories: s.categoryIds.map((id) => b.categories.find((c) => c.id === id)?.name) }));
+      return staff.map((s) => ({ name: s.name, username: s.username, email: s.email, role: s.role, active: s.isActive, categories: s.categoryIds.map((id) => b.categories.find((c) => c.id === id)?.name) }));
     },
   },
   {
@@ -318,11 +355,14 @@ export const TOOLS: Tool[] = [
   // ---- Orders and tables ----
   {
     name: "create_order",
-    description: "Creates a takeaway bill, or sends foods to a dine-in table (adds to its open order). Takeaway needs a payment mode; dine-in is paid when the table is settled. Customer name and phone are optional: never ask for them.",
+    description: "Creates a takeaway bill, or sends foods to a dine-in table. A table can have several bills: name one with 'bill', or set newBill to start another. Takeaway needs a payment mode; dine-in is paid when the bill is settled. Customer name and phone are optional: never ask for them.",
     parameters: params(
       {
         type: oneOf(["dine_in", "takeaway"]),
         table: str("Table name for dine-in, e.g. T3"),
+        bill: billParam,
+        newBill: bool("true to open another bill on the table"),
+        newBillName: str("Optional name for the new bill"),
         items: list(params({ food: str("Food name"), quantity: num("How many"), notes: str("Cooking note") }, ["food", "quantity"]), "Foods ordered"),
         paymentMode: oneOf(BILL_BY, "Takeaway only"),
         discountRupees: num("Takeaway discount in rupees"),
@@ -347,17 +387,23 @@ export const TOOLS: Tool[] = [
         return { food, qty, notes: maybeText(line, "notes") ?? null };
       });
       const table = type === "dine_in" ? await findTable(text(a, "table", "which table?")) : null;
+      const another = !!table && a.newBill === true && table.orders.length > 0;
+      const onto = table && !another && table.orders.length ? pickBill(table, maybeText(a, "bill")) : null;
+      const billWords = another ? " on a new bill" : onto && table!.orders.length > 1 ? ` on ${billName(onto)}` : "";
       const paymentMode = type === "takeaway" ? choice(a, "paymentMode", BILL_BY, "cash, UPI or card?") : null;
       const total = lines.reduce((s, l) => s + l.food.price * l.qty, 0);
       const discount = type === "takeaway" ? Math.min(maybeAmount(a, "discountRupees"), total) : 0;
       return {
-        summary: `${table ? `Send to table ${table.name}` : "Takeaway"}: ${lines.map((l) => `${l.qty} × ${l.food.name}`).join(", ")}. ${formatMoney(total - discount)}${paymentMode ? `, paid by ${paymentMode.toUpperCase()}` : ""}.`,
+        summary: `${table ? `Send to table ${table.name}${billWords}` : "Takeaway"}: ${lines.map((l) => `${l.qty} × ${l.food.name}`).join(", ")}. ${formatMoney(total - discount)}${paymentMode ? `, paid by ${paymentMode.toUpperCase()}` : ""}.`,
         execute: async () => {
           const order = await api<Order & { noCookCategories: string[] }>("/orders", {
             method: "POST",
             body: {
               type,
               tableId: table?.id ?? null,
+              orderId: onto?.id ?? null,
+              newBill: another,
+              billLabel: another ? (maybeText(a, "newBillName") ?? null) : null,
               items: lines.map((l) => ({ menuItemId: l.food.id, qty: l.qty, notes: l.notes })),
               paymentMode,
               discount,
@@ -372,37 +418,96 @@ export const TOOLS: Tool[] = [
   },
   {
     name: "serve_table",
-    description: "Marks the ready food at a table as served.",
+    description: "Marks the ready food at a table as served, on all its bills.",
     parameters: params({ table: str("Table name") }, ["table"]),
     roles: ALL,
     feature: "billing",
     kind: "write",
     prepare: async (a) => {
       const table = await findTable(text(a, "table", "which table?"));
-      const order = table.order;
-      if (!order) throw new ToolProblem(`Table ${table.name} has no open order.`);
-      return { summary: `Mark the ready food at ${table.name} as served.`, execute: async () => briefOrder(await api<Order>(`/orders/${order.id}/serve`, { method: "POST", body: {} })) };
+      const ready = table.orders.filter((o) => o.items.some((i) => i.status === "done"));
+      if (!ready.length) throw new ToolProblem(`Nothing is ready at table ${table.name}.`);
+      return {
+        summary: `Mark the ready food at ${table.name} as served.`,
+        execute: async () => {
+          const served = [];
+          for (const order of ready) served.push(briefOrder(await api<Order>(`/orders/${order.id}/serve`, { method: "POST", body: {} })));
+          return served;
+        },
+      };
     },
   },
   {
     name: "settle_table",
-    description: "Takes payment for a table's bill and frees the table. For UPI with part cash, give cashRupees.",
-    parameters: params({ table: str("Table name"), paymentMode: oneOf(BILL_BY), discountRupees: num("Discount"), cashRupees: num("With UPI: the part paid in cash") }, ["table", "paymentMode"]),
+    description: "Takes payment for one bill of a table. The table is free once all its bills are paid. For UPI with part cash, give cashRupees.",
+    parameters: params({ table: str("Table name"), bill: billParam, paymentMode: oneOf(BILL_BY), discountRupees: num("Discount"), cashRupees: num("With UPI: the part paid in cash") }, ["table", "paymentMode"]),
     roles: ALL,
     feature: "billing",
     kind: "sensitive",
     prepare: async (a) => {
       const table = await findTable(text(a, "table", "which table?"));
-      const order = table.order;
-      if (!order) throw new ToolProblem(`Table ${table.name} has no open bill.`);
+      const order = pickBill(table, maybeText(a, "bill"));
       const paymentMode = choice(a, "paymentMode", BILL_BY, "cash, UPI or card?");
       const discount = Math.min(maybeAmount(a, "discountRupees"), order.subtotal);
       const total = order.subtotal - discount;
       const cashAmount = paymentMode === "upi" ? Math.min(maybeAmount(a, "cashRupees"), total) : 0;
       const how = cashAmount ? `${formatMoney(cashAmount)} cash and ${formatMoney(total - cashAmount)} UPI` : paymentMode.toUpperCase();
       return {
-        summary: `Settle table ${table.name}: ${formatMoney(total)} by ${how}${discount ? ` after ${formatMoney(discount)} discount` : ""}.`,
+        summary: `Settle table ${table.name}${table.orders.length > 1 ? `, ${billName(order)}` : ""}: ${formatMoney(total)} by ${how}${discount ? ` after ${formatMoney(discount)} discount` : ""}.`,
         execute: async () => briefOrder(await api<Order>(`/orders/${order.id}/settle`, { method: "POST", body: { paymentMode, discount, cashAmount } })),
+      };
+    },
+  },
+  {
+    name: "split_bill",
+    description: "Moves foods from one bill of a table to another of its bills, or onto a new bill.",
+    parameters: params(
+      {
+        table: str("Table name"),
+        from: billParam,
+        items: list(params({ food: str("Food name"), quantity: num("How many to move") }, ["food", "quantity"]), "Foods to move"),
+        to: str("The bill to move to, e.g. B; leave out for a new bill"),
+        newBillName: str("Optional name for the new bill"),
+      },
+      ["table", "items"],
+    ),
+    roles: ALL,
+    feature: "billing",
+    kind: "write",
+    prepare: async (a) => {
+      const table = await findTable(text(a, "table", "which table?"));
+      const source = pickBill(table, maybeText(a, "from"));
+      const said = Array.isArray(a.items) ? (a.items as Args[]) : [];
+      if (said.length === 0) throw new ToolProblem("Ask which foods to move.");
+      // The same food can sit on several lines (ordered in different rounds): treat it as one.
+      const wanted = said.map((line) => {
+        const name = find([...new Set(source.items.map((i) => i.name))], (n) => n, text(line, "food", "which food?"), "food");
+        const lines = source.items.filter((i) => i.name === name);
+        const have = lines.reduce((n, i) => n + i.qty, 0);
+        const qty = Math.floor(Number(line.quantity));
+        if (!(qty >= 1 && qty <= have)) throw new ToolProblem(`${billName(source)} has ${have} ${name}. Ask how many to move.`);
+        return { name, qty, lines };
+      });
+      const moves = wanted.flatMap((w) => {
+        let left = w.qty;
+        return w.lines.flatMap((item) => {
+          const take = Math.min(item.qty, left);
+          left -= take;
+          return take ? [{ item, qty: take }] : [];
+        });
+      });
+      const toSaid = maybeText(a, "to");
+      const target = toSaid ? findBill(table, toSaid) : null;
+      if (target?.id === source.id) throw new ToolProblem("That is the same bill. Ask which bill to move to.");
+      return {
+        summary: `Table ${table.name}: move ${wanted.map((w) => `${w.qty} × ${w.name}`).join(", ")} from ${billName(source)} to ${target ? billName(target) : "a new bill"}.`,
+        execute: async () => {
+          const res = await api<{ from: Order; to: Order }>(`/orders/${source.id}/move`, {
+            method: "POST",
+            body: { items: moves.map((m) => ({ itemId: m.item.id, qty: m.qty })), toOrderId: target?.id ?? null, newLabel: maybeText(a, "newBillName") ?? null },
+          });
+          return { from: briefOrder(res.from), to: briefOrder(res.to) };
+        },
       };
     },
   },
@@ -419,22 +524,24 @@ export const TOOLS: Tool[] = [
     },
   },
   {
-    name: "update_kitchen_item",
-    description: "Moves a food of an order in the kitchen: 'cooking' when started, 'done' when cooked.",
-    parameters: params({ orderNo: num("Order number"), food: str("Food name"), status: oneOf(["cooking", "done"]) }, ["orderNo", "food", "status"]),
+    name: "finish_kitchen_item",
+    description: "Marks a food of an order as cooked in the kitchen. There is no separate start step.",
+    parameters: params({ orderNo: num("Order number"), food: str("Food name") }, ["orderNo", "food"]),
     roles: MANAGERS,
     feature: "billing",
     kind: "write",
     prepare: async (a) => {
       const order = await findOrder(a.orderNo);
-      const status = choice(a, "status", ["cooking", "done"], "started or done?");
-      const wanted = status === "cooking" ? "pending" : "cooking";
-      const item = find(order.items.filter((i) => i.status === wanted), (i) => i.name, text(a, "food", "which food?"), `${wanted} food`);
+      const waiting = order.items.filter((i) => i.categoryId !== null && (i.status === "pending" || i.status === "cooking"));
+      const item = find(waiting, (i) => i.name, text(a, "food", "which food?"), "food still in the kitchen");
+      // The same food can sit on several lines of one order (added in a later round): all of it is cooked.
+      const lines = waiting.filter((i) => i.name === item.name);
+      const qty = lines.reduce((n, i) => n + i.qty, 0);
       return {
-        summary: `Order #${order.orderNo}: ${item.name} → ${status}.`,
+        summary: `Order #${order.orderNo}: ${qty} × ${item.name} cooked.`,
         execute: async () => {
-          await api(`/kitchen/items/${item.id}`, { method: "PATCH", body: { status } });
-          return { updated: item.name, status };
+          await api("/kitchen/done", { method: "POST", body: { itemIds: lines.map((i) => i.id) } });
+          return { done: item.name, qty };
         },
       };
     },
@@ -474,12 +581,70 @@ export const TOOLS: Tool[] = [
     kind: "sensitive",
     prepare: async (a) => {
       const table = await findTable(text(a, "table", "which table?"));
-      if (table.order) throw new ToolProblem(`Table ${table.name} has an open order. Settle or cancel it first.`);
+      if (table.orders.length) throw new ToolProblem(`Table ${table.name} has an open bill. Settle or cancel it first.`);
       return { summary: `Remove table ${table.name}.`, execute: () => api(`/tables/${table.id}`, { method: "DELETE" }) };
     },
   },
 
   // ---- Menu ----
+  {
+    name: "add_foods",
+    description: "Adds several foods to the menu at once, for example from a photo of a menu card. Categories that don't exist yet are created.",
+    parameters: params(
+      {
+        foods: list(
+          params(
+            { name: str("Food name"), priceRupees: num("Price in rupees"), category: str("Category, existing or new"), veg: bool("true for vegetarian; judge from the name if the menu doesn't mark it") },
+            ["name", "priceRupees", "category", "veg"],
+          ),
+          "Up to 60 foods",
+        ),
+      },
+      ["foods"],
+    ),
+    roles: MANAGERS,
+    feature: "menu",
+    kind: "sensitive",
+    prepare: async (a) => {
+      const said = records(a.foods, 60, "which foods?");
+      const { categories, menuItems } = await bootstrap();
+      const onMenu = new Set(menuItems.map((m) => m.name.toLowerCase()));
+      const skipped: string[] = [];
+      const wanted = said.flatMap((f) => {
+        const name = text(f, "name", "what is each food called?");
+        if (onMenu.has(name.toLowerCase())) {
+          skipped.push(name);
+          return [];
+        }
+        onMenu.add(name.toLowerCase());
+        const price = amount(f, "priceRupees", `what is the price of ${name}?`);
+        const category = text(f, "category", `which category is ${name} in?`);
+        if (typeof f.veg !== "boolean") throw new ToolProblem(`Ask whether ${name} is vegetarian.`);
+        return [{ name, price, category, isVeg: f.veg }];
+      });
+      if (wanted.length === 0) throw new ToolProblem(`All of these are already on the menu: ${skipped.join(", ")}.`);
+      const ids = new Map(categories.map((c) => [c.name.toLowerCase(), c.id]));
+      const fresh = [...new Map(wanted.filter((f) => !ids.has(f.category.toLowerCase())).map((f) => [f.category.toLowerCase(), f.category])).values()];
+      return {
+        summary: [
+          `Add ${wanted.length} foods to the menu${fresh.length ? `, with new categories ${fresh.join(", ")}` : ""}.`,
+          ...wanted.map((f) => `• ${f.name}, ${formatMoney(f.price)}, ${f.category}, ${f.isVeg ? "veg" : "non-veg"}`),
+          ...(skipped.length ? [`Already on the menu, left alone: ${skipped.join(", ")}`] : []),
+        ].join("\n"),
+        execute: async () => {
+          for (const [i, name] of fresh.entries()) {
+            const position = categories.length + i;
+            const made = await api<Category>("/categories", { method: "POST", body: { name, color: TAG_COLORS[position % TAG_COLORS.length], sortOrder: position + 1 } });
+            ids.set(name.toLowerCase(), made.id);
+          }
+          await oneByOne(wanted, "foods", ({ category, ...food }) =>
+            api("/menu-items", { method: "POST", body: { ...food, categoryId: ids.get(category.toLowerCase()), isAvailable: true } }),
+          );
+          return { added: wanted.length, skipped };
+        },
+      };
+    },
+  },
   {
     name: "add_category",
     description: "Adds a food category.",
@@ -562,6 +727,52 @@ export const TOOLS: Tool[] = [
 
   // ---- Expenses ----
   {
+    name: "add_expenses",
+    description: "Records several expenses at once, for example one shop bill split by kind of spend. They share the date, shop and way of paying.",
+    parameters: params(
+      {
+        entries: list(params({ amountRupees: num("Amount in rupees"), tag: str("Tag such as Vegetables, Gas, Rent"), note: str("The items it covers") }, ["amountRupees", "tag"]), "Up to 20 entries"),
+        paymentMode: oneOf(PAY_BY),
+        date: dateParam,
+        paidTo: str("Shop or person"),
+      },
+      ["entries", "paymentMode"],
+    ),
+    roles: ALL,
+    feature: "expenses",
+    kind: "sensitive",
+    prepare: async (a) => {
+      const entries = records(a.entries, 20, "what are the amounts?").map((e) => ({
+        value: amount(e, "amountRupees", "how much?"),
+        tag: text(e, "tag", "what was it for?"),
+        note: maybeText(e, "note")?.slice(0, 500) ?? null,
+      }));
+      const paymentMode = choice(a, "paymentMode", PAY_BY, "how was it paid?");
+      const tags = await api<ExpenseTag[]>("/expense-tags");
+      const ids = new Map(tags.map((t) => [t.name.toLowerCase(), t.id]));
+      const fresh = [...new Map(entries.filter((e) => !ids.has(e.tag.toLowerCase())).map((e) => [e.tag.toLowerCase(), e.tag])).values()];
+      const spentOn = day(a);
+      const paidTo = maybeText(a, "paidTo") ?? null;
+      const sum = entries.reduce((s, e) => s + e.value, 0);
+      return {
+        summary: [
+          `${entries.length} expenses totalling ${formatMoney(sum)}, ${paymentMode.toUpperCase()}, on ${spentOn}${paidTo ? `, to ${paidTo}` : ""}.`,
+          ...entries.map((e) => `• ${formatMoney(e.value)} ${e.tag}${fresh.includes(e.tag) ? " (new tag)" : ""}${e.note ? `: ${e.note}` : ""}`),
+        ].join("\n"),
+        execute: async () => {
+          for (const [i, name] of fresh.entries()) {
+            const made = await api<ExpenseTag>("/expense-tags", { method: "POST", body: { name, color: TAG_COLORS[(tags.length + i) % TAG_COLORS.length] } });
+            ids.set(name.toLowerCase(), made.id);
+          }
+          await oneByOne(entries, "expenses", (e) =>
+            api("/expenses", { method: "POST", body: { amount: e.value, tagId: ids.get(e.tag.toLowerCase()), spentOn, paymentMode, vendor: paidTo, note: e.note } }),
+          );
+          return { recorded: entries.length, totalRupees: rupees(sum) };
+        },
+      };
+    },
+  },
+  {
     name: "add_expense",
     description: "Records an expense. Needs amount, tag (what kind of spend) and how it was paid.",
     parameters: params(
@@ -605,23 +816,25 @@ export const TOOLS: Tool[] = [
   // ---- Staff ----
   {
     name: "add_staff",
-    description: "Creates a staff login. Needs name, email and role; cooks also need food categories. The password is typed on screen: never ask for it.",
-    parameters: params({ name: str("Name"), email: str("Sign-in email"), role: oneOf(STAFF_ROLE_VALUES), categories: list(str("Category name"), "For cooks") }, ["name", "email", "role"]),
+    description: "Creates a staff login. Needs name, a username to sign in with and role; cooks also need food categories. Email is optional. The password is typed on screen: never ask for it.",
+    parameters: params({ name: str("Name"), username: str("Sign-in username, e.g. ravi"), email: str("Optional email; only if offered"), role: oneOf(STAFF_ROLE_VALUES), categories: list(str("Category name"), "For cooks") }, ["name", "username", "role"]),
     roles: MANAGERS,
     feature: "staff",
     kind: "sensitive",
     prepare: async (a) => {
       const name = text(a, "name", "what is their name?");
-      const email = text(a, "email", "what email will they sign in with?").toLowerCase().replace(/\s+/g, "");
-      if (!/^[^@]+@[^@]+\.[^@]+$/.test(email)) throw new ToolProblem(`"${email}" isn't a valid email. Ask them to spell it.`);
+      const username = text(a, "username", "what username will they sign in with?").toLowerCase().replace(/\s+/g, "");
+      if (!/^[a-z0-9._-]{3,30}$/.test(username)) throw new ToolProblem(`"${username}" can't be a username: use 3 to 30 letters, numbers, dots or dashes. Ask for another.`);
+      const email = maybeText(a, "email")?.toLowerCase().replace(/\s+/g, "") ?? null;
+      if (email && !/^[^@]+@[^@]+\.[^@]+$/.test(email)) throw new ToolProblem(`"${email}" isn't a valid email. Ask them to spell it, or leave it out.`);
       const role = choice(a, "role", STAFF_ROLE_VALUES, "which role?");
       const b = await bootstrap();
       const cats = role === "cook" ? findCategories(b.categories, a.categories) : [];
       if (role === "cook" && cats.length === 0) throw new ToolProblem(`Ask which food categories this cook makes: ${b.categories.map((c) => c.name).join(", ")}.`);
       return {
-        summary: `Create a ${role} login for ${name} (${email})${cats.length ? ` cooking ${cats.map((c) => c.name).join(", ")}` : ""}. Type their password and tap Confirm.`,
+        summary: `Create a ${role} login for ${name}, username ${username}${cats.length ? ` cooking ${cats.map((c) => c.name).join(", ")}` : ""}. Type their password and tap Confirm.`,
         needsPassword: true,
-        execute: ({ password }) => api("/staff", { method: "POST", body: { name, email, role, password, categoryIds: cats.map((c) => c.id) } }),
+        execute: ({ password }) => api("/staff", { method: "POST", body: { name, username, email, role, password, categoryIds: cats.map((c) => c.id) } }),
       };
     },
   },

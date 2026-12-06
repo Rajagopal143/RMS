@@ -1,22 +1,25 @@
 import { useState } from "react";
 import { useNavigate } from "react-router";
-import { Check, ChefHat, Flame, Plus, Printer, ReceiptText, Settings2, Trash2 } from "lucide-react";
+import { Check, ChefHat, Flame, Pencil, Plus, Printer, ReceiptText, Settings2, Trash2 } from "lucide-react";
+import { EditBillButton } from "../components/edit-bill";
 import { toast } from "sonner";
 import { Button } from "@workspace/ui/components/button";
 import { Input } from "@workspace/ui/components/input";
 import { Switch } from "@workspace/ui/components/switch";
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from "@workspace/ui/components/dialog";
 import { cn } from "@workspace/ui/lib/utils";
-import { api, formatMoney, PAYMENT_MODES, type Order, type DiningTable, type OrderItem, type PaymentMode, type TableStatus } from "@workspace/shared";
+import { api, billName, formatMoney, PAYMENT_MODES, tableMark, type Order, type DiningTable, type OrderItem, type PaymentMode, type TableStatus } from "@workspace/shared";
 import { useBootstrap, useSession } from "../lib/session";
 import { toPaise, useApi, useRealtime } from "../lib/hooks";
 import { printOrder } from "../lib/print";
 import { ColorDot, EmptyState, ErrorNote, FormField, PageHeader, minutesSince } from "../components/bits";
 
-function tableState(order: Order | null) {
-  if (!order) return { label: "Free", cls: "bg-steel text-muted-foreground" };
-  if (order.items.some((i) => i.status === "done")) return { label: "Food ready to serve", cls: "bg-basil text-white" };
-  if (order.items.some((i) => i.status === "pending" || i.status === "cooking")) return { label: "In kitchen", cls: "bg-turmeric-soft text-ink" };
+/** What a table needs, across all its bills. */
+function tableState(bills: Order[]) {
+  const items = bills.flatMap((o) => o.items);
+  if (!bills.length) return { label: "Free", cls: "bg-steel text-muted-foreground" };
+  if (items.some((i) => i.status === "done")) return { label: "Food ready to serve", cls: "bg-basil text-white" };
+  if (items.some((i) => i.status === "pending" || i.status === "cooking")) return { label: "In kitchen", cls: "bg-turmeric-soft text-ink" };
   return { label: "Awaiting bill", cls: "bg-ink text-white" };
 }
 
@@ -37,8 +40,8 @@ export function TablesPage() {
   const isManager = user?.role === "owner" || user?.role === "manager";
 
   const selected = tables?.find((t) => t.id === selectedId) ?? null;
-  const occupied = tables?.filter((t) => t.order).length ?? 0;
-  const openTotal = tables?.reduce((s, t) => s + (t.order?.total ?? 0), 0) ?? 0;
+  const occupied = tables?.filter((t) => t.orders.length).length ?? 0;
+  const openTotal = tables?.reduce((s, t) => s + t.orders.reduce((m, o) => m + o.total, 0), 0) ?? 0;
 
   return (
     <div>
@@ -68,8 +71,9 @@ export function TablesPage() {
         <div className={cn("grid grid-cols-[minmax(0,1fr)] gap-6", selected && "lg:grid-cols-[1fr_400px]")}>
           <div className="grid auto-rows-min grid-cols-2 gap-3 sm:grid-cols-[repeat(auto-fill,minmax(180px,1fr))]">
             {tables?.map((t) => {
-              const state = tableState(t.order);
-              const items = t.order?.items ?? [];
+              const state = tableState(t.orders);
+              const items = t.orders.flatMap((o) => o.items);
+              const oldest = t.orders[0];
               return (
                 <button
                   key={t.id}
@@ -82,11 +86,11 @@ export function TablesPage() {
                   <span className="flex items-baseline justify-between">
                     <span className="font-display text-3xl font-semibold">{t.name}</span>
                     <span className="text-xs text-muted-foreground">
-                      {t.order ? `${minutesSince(t.order.createdAt)} min` : `${t.seats} seats`}
+                      {oldest ? `${minutesSince(oldest.createdAt)} min` : `${t.seats} seats`}
                     </span>
                   </span>
                   <span className={cn("mt-1 w-fit rounded-full px-2 py-0.5 text-xs font-semibold", state.cls)}>{state.label}</span>
-                  {t.order && (
+                  {oldest && (
                     <>
                       <span className="mt-auto flex gap-0.5 pt-3">
                         {items.map((i) => (
@@ -98,9 +102,9 @@ export function TablesPage() {
                       </span>
                       <span className="mt-2 flex items-baseline justify-between text-sm">
                         <span className="text-muted-foreground">
-                          #{t.order.orderNo} · {items.reduce((n, i) => n + i.qty, 0)} items
+                          {t.orders.length > 1 ? `${t.orders.length} bills` : `#${oldest.orderNo}`} · {items.reduce((n, i) => n + i.qty, 0)} items
                         </span>
-                        <span className="tabular font-semibold">{formatMoney(t.order.total)}</span>
+                        <span className="tabular font-semibold">{formatMoney(t.orders.reduce((s, o) => s + o.total, 0))}</span>
                       </span>
                     </>
                   )}
@@ -134,7 +138,10 @@ function TablePanel({ table, onChanged, onClose }: { table: TableStatus; onChang
   const [paymentMode, setPaymentMode] = useState<PaymentMode>("cash");
   const [discount, setDiscount] = useState("");
   const [busy, setBusy] = useState(false);
-  const order = table.order;
+  const [billId, setBillId] = useState<number | null>(null);
+  const order = table.orders.find((o) => o.id === billId) ?? table.orders[0] ?? null;
+  const several = table.orders.length > 1;
+  const where = order ? tableMark(table.name, order.billLabel) : table.name;
   const categoryColor = (id: number | null) => setup!.categories.find((c) => c.id === id)?.color ?? "#9aa0a6";
 
   async function print(what: { kot: boolean; bill: boolean }, target: Order) {
@@ -167,10 +174,12 @@ function TablePanel({ table, onChanged, onClose }: { table: TableStatus; onChang
     setBusy(true);
     try {
       const closed = await api<Order>(`/orders/${order!.id}/settle`, { method: "POST", body: { paymentMode, discount: discountPaise } });
-      toast.success(`Table ${table.name} settled · ${formatMoney(closed.total)} by ${paymentMode.toUpperCase()}`);
+      toast.success(`Table ${where} settled · ${formatMoney(closed.total)} by ${paymentMode.toUpperCase()}`);
       await print({ kot: false, bill: true }, closed);
       setDiscount("");
-      onClose();
+      setBillId(null);
+      // The table stays open while other bills are on it.
+      if (!several) onClose();
       await onChanged();
     } catch (e) {
       toast.error((e as Error).message);
@@ -180,10 +189,11 @@ function TablePanel({ table, onChanged, onClose }: { table: TableStatus; onChang
   }
 
   async function cancel() {
-    if (!confirm(`Cancel order #${order!.orderNo} for table ${table.name}? The kitchen stops cooking it and the table is freed.`)) return;
+    if (!confirm(`Cancel order #${order!.orderNo} for table ${where}? The kitchen stops cooking it${several ? "" : " and the table is freed"}.`)) return;
     try {
       await api(`/orders/${order!.id}/cancel`, { method: "POST" });
-      onClose();
+      setBillId(null);
+      if (!several) onClose();
       await onChanged();
     } catch (e) {
       toast.error((e as Error).message);
@@ -197,6 +207,25 @@ function TablePanel({ table, onChanged, onClose }: { table: TableStatus; onChang
         <span className="text-sm text-muted-foreground">
           #{order.orderNo} · {minutesSince(order.createdAt)} min
         </span>
+      </div>
+      <div className="mt-3 flex flex-wrap gap-1.5 font-sans" role="group" aria-label="Bills at this table">
+        {several &&
+          table.orders.map((o) => (
+            <button
+              key={o.id}
+              aria-pressed={o.id === order.id}
+              onClick={() => {
+                setBillId(o.id);
+                setDiscount("");
+              }}
+              className={cn("rounded-md border px-2.5 py-1 text-left text-sm", o.id === order.id ? "border-ink bg-ink text-white" : "bg-card")}
+            >
+              {billName(o)} <span className="tabular text-xs">{formatMoney(o.total)}</span>
+            </button>
+          ))}
+        <button onClick={() => navigate(`/pos?table=${table.id}&bill=new`)} className="inline-flex items-center gap-1 rounded-md border border-dashed border-ink/30 px-2.5 py-1 text-sm">
+          <Plus className="size-3.5" /> New bill
+        </button>
       </div>
       <hr className="ticket-rule my-3" />
       <div className="max-h-[42vh] space-y-3 overflow-y-auto">
@@ -259,12 +288,15 @@ function TablePanel({ table, onChanged, onClose }: { table: TableStatus; onChang
         </p>
       )}
       <Button size="lg" className="mt-3 h-11 w-full font-sans" disabled={busy || inKitchen.length > 0} onClick={settle}>
-        <ReceiptText /> Settle & print bill · {formatMoney(payable)}
+        <ReceiptText /> Settle {several ? billName(order) : "& print bill"} · {formatMoney(payable)}
       </Button>
-      <div className="mb-3 mt-2 grid grid-cols-3 gap-1.5 font-sans">
-        <Button size="sm" variant="outline" onClick={() => navigate(`/pos?table=${table.id}`)}>
+      <div className="mb-3 mt-2 grid grid-cols-2 gap-1.5 font-sans">
+        <Button size="sm" variant="outline" onClick={() => navigate(`/pos?table=${table.id}&bill=${order.id}`)}>
           <Plus /> Add items
         </Button>
+        <EditBillButton key={order.id} orderId={order.id} size="sm" variant="outline">
+          <Pencil /> Edit bill
+        </EditBillButton>
         <Button size="sm" variant="outline" onClick={() => print({ kot: false, bill: true }, { ...order, discount: discountPaise, total: payable, paymentMode })}>
           <ReceiptText /> Print bill
         </Button>
@@ -273,7 +305,7 @@ function TablePanel({ table, onChanged, onClose }: { table: TableStatus; onChang
         </Button>
       </div>
       <button onClick={cancel} className="mb-3 w-full font-sans text-xs text-chili underline">
-        Cancel this order
+        Cancel {several ? billName(order) : "this order"}
       </button>
     </aside>
   );

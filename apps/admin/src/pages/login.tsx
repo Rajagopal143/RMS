@@ -40,8 +40,8 @@ export function LoginPage() {
             <h1 className="mt-1 text-2xl font-semibold">Sign in</h1>
           </div>
           <hr className="ticket-rule" />
-          <FormField label="Email" htmlFor="email">
-            <Input id="email" type="email" autoComplete="username" required value={email} onChange={(e) => setEmail(e.target.value)} />
+          <FormField label="Username or email" htmlFor="email">
+            <Input id="email" type="text" autoCapitalize="none" spellCheck={false} autoComplete="username" required value={email} onChange={(e) => setEmail(e.target.value)} />
           </FormField>
           <FormField label="Password" htmlFor="password">
             <Input

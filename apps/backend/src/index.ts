@@ -13,6 +13,7 @@ import { payrollRouter } from "./routes/payroll.js";
 import { assistantRouter } from "./routes/assistant.js";
 import { featureGate } from "./lib/features.js";
 import { attachVoiceRelay } from "./lib/voice.js";
+import { pushRouter } from "./lib/push.js";
 
 const app = express();
 const port = Number(process.env.PORT) || 3001;
@@ -29,7 +30,7 @@ app.use("/api/auth", authRouter);
 app.use("/api/platform", platformRouter);
 // Restaurant-scoped API: signed-in staff of a restaurant with a live subscription.
 const restaurantApi = Router();
-restaurantApi.use(requireAuth, requireRestaurant, featureGate, setupRouter, ordersRouter, expensesRouter, payrollRouter, assistantRouter);
+restaurantApi.use(requireAuth, requireRestaurant, featureGate, setupRouter, ordersRouter, expensesRouter, payrollRouter, assistantRouter, pushRouter);
 app.use("/api", restaurantApi);
 
 app.use("/api", (_req, res) => {

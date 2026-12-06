@@ -1,6 +1,7 @@
 import { useMemo, useState } from "react";
 import { useSearchParams } from "react-router";
-import { Minus, Plus, Printer, ReceiptText, Search, StickyNote, X } from "lucide-react";
+import { Minus, Pencil, Plus, Printer, ReceiptText, Search, StickyNote, X } from "lucide-react";
+import { EditBillButton } from "../components/edit-bill";
 import { toast } from "sonner";
 import { Button } from "@workspace/ui/components/button";
 import { Input } from "@workspace/ui/components/input";
@@ -19,6 +20,8 @@ import {
   type OrderType,
   type PaymentMode,
   type TableStatus,
+  billName,
+  tableMark,
 } from "@workspace/shared";
 import { useBootstrap } from "../lib/session";
 import { printOrder } from "../lib/print";
@@ -47,6 +50,8 @@ export function PosPage() {
   const [params, setParams] = useSearchParams();
   const [type, setType] = useState<OrderType>("dine_in");
   const [tableId, setTableId] = useState<number | null>(Number(params.get("table")) || null);
+  /** Which of the table's bills, or a new one; null picks the only one. */
+  const [pickedBill, setPickedBill] = useState<number | "new" | null>(params.get("bill") === "new" ? "new" : Number(params.get("bill")) || null);
   const [customerName, setCustomerName] = useState("");
   const [customerPhone, setCustomerPhone] = useState("");
   /** The phone box only appears when asked for: most bills don't need a number. */
@@ -72,7 +77,9 @@ export function PosPage() {
   const lines = cart.map((l) => ({ ...l, item: byId.get(l.menuItemId)! })).filter((l) => l.item);
   const subtotal = lines.reduce((s, l) => s + l.item.price * l.qty, 0);
   const dineIn = type === "dine_in";
-  const openOrder = tables.data?.find((t) => t.id === tableId)?.order ?? null;
+  const bills = dineIn ? (tables.data?.find((t) => t.id === tableId)?.orders ?? []) : [];
+  const openOrder = pickedBill === "new" ? null : (bills.find((o) => o.id === pickedBill) ?? (bills.length === 1 ? bills[0]! : null));
+  const needsBill = pickedBill !== "new" && !openOrder && bills.length > 1;
   // A table's discount comes off everything on the table; a takeaway's off what's in the cart.
   const discountPaise = Math.min(toPaise(discount), subtotal + (dineIn && openOrder ? openOrder.subtotal : 0));
   const total = subtotal - (dineIn ? 0 : discountPaise);
@@ -117,6 +124,7 @@ export function PosPage() {
   function reset() {
     setCart([]);
     setTableId(null);
+    setPickedBill(null);
     if (params.has("table")) setParams({}, { replace: true });
     setCustomerName("");
     setCustomerPhone("");
@@ -130,7 +138,7 @@ export function PosPage() {
     const results = await printOrder(order, setup!, { kot: false, bill: true });
     if (results.length === 0) toast.info("Add a bill printer in Printers first");
     for (const r of results) {
-      if (r.ok) toast.success(`Printed bill for table ${order.tableNo}`);
+      if (r.ok) toast.success(`Printed bill for table ${tableMark(order.tableNo, order.billLabel)}`);
       else toast.error(`${r.label}: ${r.error}`);
     }
   }
@@ -144,11 +152,13 @@ export function PosPage() {
         body: { paymentMode, discount: discountPaise, cashAmount: paymentMode === "upi" ? splitCash : 0 },
       });
       const how = closed.paymentMode === "split" ? `${formatMoney(closed.paidCash)} cash + ${formatMoney(closed.paidUpi)} UPI` : paymentMode.toUpperCase();
-      toast.success(`Table ${order.tableNo} settled · ${formatMoney(closed.total)} by ${how}`);
+      toast.success(`Table ${tableMark(order.tableNo, order.billLabel)} settled · ${formatMoney(closed.total)} by ${how}`);
       if (printBill) await printTableBill(closed);
       setDiscount("");
       setCashPart("");
-      setTableId(null);
+      // Stay on the table while it has other bills to take.
+      setPickedBill(null);
+      if (bills.length <= 1) setTableId(null);
       void tables.reload();
     } catch (e) {
       toast.error((e as Error).message);
@@ -175,6 +185,8 @@ export function PosPage() {
         body: {
           type,
           tableId: dineIn ? tableId : null,
+          orderId: dineIn ? (openOrder?.id ?? null) : null,
+          newBill: dineIn && pickedBill === "new",
           customerName: customerName || null,
           customerPhone: customerPhone || null,
           discount: discountPaise,
@@ -182,7 +194,7 @@ export function PosPage() {
           items: cart.map((l) => ({ menuItemId: l.menuItemId, qty: l.qty, notes: l.notes || null })),
         },
       });
-      toast.success(dineIn ? `Sent to the kitchen for table ${order.tableNo}` : `Order #${order.orderNo} sent to the kitchen`);
+      toast.success(dineIn ? `Sent to the kitchen for table ${tableMark(order.tableNo, order.billLabel)}` : `Order #${order.orderNo} sent to the kitchen`);
       reset();
       void tables.reload();
       if (order.noCookCategories.length) {
@@ -217,6 +229,8 @@ export function PosPage() {
       ? "Add items to start an order"
       : dineIn && !tableId
         ? "Pick a table"
+        : needsBill
+          ? "Pick which bill"
           : null;
 
   return (
@@ -330,12 +344,22 @@ export function PosPage() {
                   No tables yet. <span className="font-semibold underline">Add tables</span>
                 </a>
               ) : (
-              <NativeSelect className="w-full" value={tableId ?? ""} onChange={(e) => setTableId(Number(e.target.value) || null)} aria-label="Table">
+              <NativeSelect
+                className="w-full"
+                value={tableId ?? ""}
+                onChange={(e) => {
+                  setTableId(Number(e.target.value) || null);
+                  setPickedBill(null);
+                }}
+                aria-label="Table"
+              >
                 <NativeSelectOption value="">Pick a table</NativeSelectOption>
                 {(tables.data ?? []).map((t) => (
                   <NativeSelectOption key={t.id} value={t.id}>
                     {t.name}
-                    {t.order ? ` · open ${formatMoney(t.order.total)}` : " · free"}
+                    {t.orders.length
+                      ? ` · ${t.orders.length > 1 ? `${t.orders.length} bills` : "open"} ${formatMoney(t.orders.reduce((s, o) => s + o.total, 0))}`
+                      : " · free"}
                   </NativeSelectOption>
                 ))}
               </NativeSelect>
@@ -360,13 +384,38 @@ export function PosPage() {
               ))}
           </div>
 
+          {bills.length > 0 && (
+            <div className="mt-2 flex flex-wrap gap-1.5 font-sans" role="group" aria-label="Which bill">
+              {bills.map((o) => (
+                <button
+                  key={o.id}
+                  aria-pressed={openOrder?.id === o.id}
+                  onClick={() => setPickedBill(o.id)}
+                  className={cn("rounded-md border px-2.5 py-1 text-sm", openOrder?.id === o.id ? "border-ink bg-ink text-white" : "bg-card")}
+                >
+                  {billName(o)} <span className="tabular text-xs">{formatMoney(o.total)}</span>
+                </button>
+              ))}
+              <button
+                aria-pressed={pickedBill === "new"}
+                onClick={() => setPickedBill("new")}
+                className={cn("inline-flex items-center gap-1 rounded-md border border-dashed px-2.5 py-1 text-sm", pickedBill === "new" ? "border-ink bg-ink text-white" : "border-ink/30")}
+              >
+                <Plus className="size-3.5" /> New bill
+              </button>
+            </div>
+          )}
+
           <hr className="ticket-rule my-3" />
 
           <div className="min-h-0 flex-1 space-y-2 overflow-y-auto">
             {dineIn && openOrder && (
               <div className="mb-3">
                 <p className="mb-1 flex items-baseline justify-between text-[11px] font-bold uppercase tracking-wider text-muted-foreground">
-                  <span>Already on table {openOrder.tableNo} · #{openOrder.orderNo}</span>
+                  <span>On table {tableMark(openOrder.tableNo, openOrder.billLabel)} · #{openOrder.orderNo}</span>
+                  <EditBillButton key={openOrder.id} orderId={openOrder.id} size="sm" variant="outline" className="h-7 font-sans normal-case tracking-normal">
+                    <Pencil /> Edit
+                  </EditBillButton>
                   <span>{formatMoney(openOrder.total)}</span>
                 </p>
                 <ul className="space-y-0.5">
@@ -508,7 +557,7 @@ export function PosPage() {
               disabled={busy || stillCooking.length > 0 || cart.length > 0}
               onClick={() => settleTable(openOrder)}
             >
-              <ReceiptText /> Settle {openOrder.tableNo} · {formatMoney(tablePayable)}
+              <ReceiptText /> Settle {tableMark(openOrder.tableNo, openOrder.billLabel)} · {formatMoney(tablePayable)}
             </Button>
             <div className="grid grid-cols-2 gap-2">
               <Button variant="outline" onClick={() => printTableBill(openOrder)}>

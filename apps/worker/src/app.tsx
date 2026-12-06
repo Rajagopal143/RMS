@@ -18,6 +18,7 @@ import {
 import { KitchenScreen } from "./kitchen";
 import { PackingScreen } from "./packing";
 import { WaiterScreen } from "./waiter";
+import { SignOutButton } from "./topbar";
 
 export interface Workspace {
   user: SessionUser;
@@ -138,9 +139,9 @@ function Message({ ws, title, children }: { ws: Workspace; title: string; childr
       <div>
         <h1 className="text-3xl font-semibold">{title}</h1>
         <p className="mx-auto mt-2 max-w-sm text-white/70">{children}</p>
-        <Button variant="secondary" className="mt-6" onClick={ws.logout}>
+        <SignOutButton ws={ws} className="mt-6 h-10 rounded-md bg-white px-4 text-sm font-semibold text-ink">
           Sign out
-        </Button>
+        </SignOutButton>
       </div>
     </div>
   );
@@ -181,8 +182,8 @@ function Login({ onLogin }: { onLogin: (u: SessionUser) => Promise<void> }) {
         </div>
         <hr className="ticket-rule" />
         <div className="grid gap-1.5">
-          <Label htmlFor="email">Email</Label>
-          <Input id="email" type="email" className="h-11" autoComplete="username" required value={email} onChange={(e) => setEmail(e.target.value)} />
+          <Label htmlFor="email">Username</Label>
+          <Input id="email" type="text" autoCapitalize="none" autoCorrect="off" spellCheck={false} placeholder="Username or email" className="h-11" autoComplete="username" required value={email} onChange={(e) => setEmail(e.target.value)} />
         </div>
         <div className="grid gap-1.5">
           <Label htmlFor="password">Password</Label>

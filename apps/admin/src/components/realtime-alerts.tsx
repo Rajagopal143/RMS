@@ -1,6 +1,6 @@
 import { useEffect } from "react";
 import { toast } from "sonner";
-import { api, type Order, type RealtimeEvent } from "@workspace/shared";
+import { api, type Order, type RealtimeEvent, tableMark } from "@workspace/shared";
 import { useBootstrap } from "../lib/session";
 import { useRealtime } from "../lib/hooks";
 import { autoPrintWaiterKot, printOrder } from "../lib/print";
@@ -30,7 +30,7 @@ export function RealtimeAlerts() {
   }, []);
 
   useRealtime(async (e: RealtimeEvent) => {
-    const where = e.tableName ? `Table ${e.tableName}` : `Order #${e.orderNo}`;
+    const where = e.tableName ? `Table ${tableMark(e.tableName, e.billLabel)}` : `Order #${e.orderNo}`;
 
     if (e.source === "waiter" && (e.type === "order.created" || e.type === "items.added")) {
       const count = e.itemIds?.length ?? 0;

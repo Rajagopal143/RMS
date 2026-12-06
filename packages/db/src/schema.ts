@@ -75,7 +75,10 @@ export const subscriptions = pgTable(
 
 export const users = pgTable("users", {
   id: serial("id").primaryKey(),
-  email: text("email").notNull().unique(),
+  /** Optional for staff, who sign in with a username. */
+  email: text("email").unique(),
+  /** Lower case, unique across all restaurants. */
+  username: text("username").unique(),
   passwordHash: text("password_hash").notNull(),
   name: text("name").notNull(),
   role: roleEnum("role").notNull(),
@@ -169,6 +172,8 @@ export const orders = pgTable(
     tableId: integer("table_id").references(() => diningTables.id, { onDelete: "set null" }),
     /** Table name at the time of the order, for bills and history. */
     tableNo: text("table_no"),
+    /** Tells a table's bills apart: "A", "B" or a name. Null while the table has only one bill. */
+    billLabel: text("bill_label"),
     customerName: text("customer_name"),
     customerPhone: text("customer_phone"),
     customerAddress: text("customer_address"),
@@ -218,6 +223,8 @@ export const orderItems = pgTable(
     doneAt: timestamp("done_at", { withTimezone: true }),
     servedAt: timestamp("served_at", { withTimezone: true }),
     cookedBy: integer("cooked_by").references(() => users.id, { onDelete: "set null" }),
+    /** When it was ordered: a later round waits from then, not from when the bill was opened. */
+    createdAt: createdAt(),
   },
   (t) => [
     index("order_items_order_idx").on(t.orderId),
@@ -364,6 +371,7 @@ export const voicePricing = pgTable("voice_pricing", {
   usdInr: doublePrecision("usd_inr").notNull(),
   textInUsd: doublePrecision("text_in_usd").notNull(),
   audioInUsd: doublePrecision("audio_in_usd").notNull(),
+  imageInUsd: doublePrecision("image_in_usd").notNull().default(1),
   textOutUsd: doublePrecision("text_out_usd").notNull(),
   audioOutUsd: doublePrecision("audio_out_usd").notNull(),
   updatedAt: timestamp("updated_at", { withTimezone: true }).defaultNow().notNull(),
@@ -388,6 +396,8 @@ export const voiceSessions = pgTable(
     turns: integer("turns").notNull().default(0),
     textInTokens: integer("text_in_tokens").notNull().default(0),
     audioInTokens: integer("audio_in_tokens").notNull().default(0),
+    /** Photos shown to the assistant. */
+    imageInTokens: integer("image_in_tokens").notNull().default(0),
     textOutTokens: integer("text_out_tokens").notNull().default(0),
     audioOutTokens: integer("audio_out_tokens").notNull().default(0),
     thoughtTokens: integer("thought_tokens").notNull().default(0),
@@ -398,3 +408,27 @@ export const voiceSessions = pgTable(
   },
   (t) => [index("voice_sessions_restaurant_idx").on(t.restaurantId, t.startedAt)],
 );
+
+// ---- Push notifications ----
+
+/** The server's signing keys for push messages. One row. */
+export const pushKeys = pgTable("push_keys", {
+  id: integer("id").primaryKey(),
+  publicKey: text("public_key").notNull(),
+  privateKey: text("private_key").notNull(),
+});
+
+/** A staff member's phone or tablet that asked to be notified. */
+export const pushSubscriptions = pgTable("push_subscriptions", {
+  id: serial("id").primaryKey(),
+  userId: integer("user_id")
+    .notNull()
+    .references(() => users.id, { onDelete: "cascade" }),
+  restaurantId: integer("restaurant_id")
+    .notNull()
+    .references(() => restaurants.id, { onDelete: "cascade" }),
+  endpoint: text("endpoint").notNull().unique(),
+  p256dh: text("p256dh").notNull(),
+  auth: text("auth").notNull(),
+  createdAt: createdAt(),
+});

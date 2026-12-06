@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useRef, useState, type ReactNode } from "react";
 import { Check, Phone } from "lucide-react";
 import { cn } from "@workspace/ui/lib/utils";
-import { api, ORDER_TYPE_LABEL, subscribeRealtime, type Order } from "@workspace/shared";
+import { api, ORDER_TYPE_LABEL, subscribeRealtime, type Order, tableMark } from "@workspace/shared";
 import { alertUser } from "./alerts";
 import { Topbar, useNow } from "./topbar";
 import type { Workspace } from "./app";
@@ -92,7 +92,7 @@ export function PackingScreen({ ws, switcher }: { ws: Workspace; switcher?: Reac
                   </div>
                   <p className="text-sm font-semibold uppercase tracking-wider">
                     {ORDER_TYPE_LABEL[o.type]}
-                    {o.tableNo && ` · Table ${o.tableNo}`}
+                    {o.tableNo && ` · Table ${tableMark(o.tableNo, o.billLabel)}`}
                   </p>
                   {o.customerName && <p className="text-sm">{o.customerName}</p>}
                   {o.customerPhone && (

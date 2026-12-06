@@ -4,7 +4,7 @@
  * and records every reply's token counts and cost. The Gemini key never leaves the server.
  */
 import type { Server } from "node:http";
-import { Behavior, GoogleGenAI, Modality, type LiveServerMessage, type Session, type UsageMetadata } from "@google/genai";
+import { Behavior, GoogleGenAI, MediaResolution, Modality, type LiveServerMessage, type Session, type UsageMetadata } from "@google/genai";
 import { count, eq, sql } from "drizzle-orm";
 import jwt from "jsonwebtoken";
 import { WebSocket, WebSocketServer } from "ws";
@@ -22,7 +22,7 @@ const LONGEST_MS = 30 * 60_000;
 // ---- Prices ----
 
 /** Google's paid prices for the Live models (US dollars per million tokens), December 2026. */
-export const DEFAULT_PRICING = { marginPercent: 20, usdInr: 93, textInUsd: 0.75, audioInUsd: 3, textOutUsd: 4.5, audioOutUsd: 12 };
+export const DEFAULT_PRICING = { marginPercent: 20, usdInr: 93, textInUsd: 0.75, audioInUsd: 3, imageInUsd: 1, textOutUsd: 4.5, audioOutUsd: 12 };
 
 export async function currentPricing() {
   await db.insert(voicePricing).values({ id: 1, ...DEFAULT_PRICING }).onConflictDoNothing();
@@ -34,20 +34,23 @@ type Pricing = Awaited<ReturnType<typeof currentPricing>>;
 interface Tokens {
   textIn: number;
   audioIn: number;
+  imageIn: number;
   textOut: number;
   audioOut: number;
   thought: number;
 }
 
-/** One reply's tokens, split the way Google prices them. Anything not marked as audio is charged as text. */
+/** One reply's tokens, split the way Google prices them. Anything not marked as audio or a picture is charged as text. */
 export function tokensOf(usage: UsageMetadata): Tokens {
-  const audio = (details: UsageMetadata["promptTokensDetails"]) =>
-    (details ?? []).filter((d) => d.modality === "AUDIO").reduce((sum, d) => sum + (d.tokenCount ?? 0), 0);
-  const audioIn = audio(usage.promptTokensDetails);
-  const audioOut = audio(usage.responseTokensDetails);
+  const counted = (details: UsageMetadata["promptTokensDetails"], ...kinds: string[]) =>
+    (details ?? []).filter((d) => kinds.includes(String(d.modality))).reduce((sum, d) => sum + (d.tokenCount ?? 0), 0);
+  const audioIn = counted(usage.promptTokensDetails, "AUDIO");
+  const imageIn = counted(usage.promptTokensDetails, "IMAGE", "VIDEO", "DOCUMENT");
+  const audioOut = counted(usage.responseTokensDetails, "AUDIO");
   return {
     audioIn,
-    textIn: Math.max(0, (usage.promptTokenCount ?? 0) - audioIn),
+    imageIn,
+    textIn: Math.max(0, (usage.promptTokenCount ?? 0) - audioIn - imageIn),
     audioOut,
     textOut: Math.max(0, (usage.responseTokenCount ?? 0) - audioOut),
     thought: usage.thoughtsTokenCount ?? 0,
@@ -56,7 +59,7 @@ export function tokensOf(usage: UsageMetadata): Tokens {
 
 /** Tokens times dollars-per-million-tokens is millionths of a dollar. Thinking is billed as text output. */
 export const costMicroUsd = (t: Tokens, p: Pricing) =>
-  Math.round(t.textIn * p.textInUsd + t.audioIn * p.audioInUsd + (t.textOut + t.thought) * p.textOutUsd + t.audioOut * p.audioOutUsd);
+  Math.round(t.textIn * p.textInUsd + t.audioIn * p.audioInUsd + t.imageIn * p.imageInUsd + (t.textOut + t.thought) * p.textOutUsd + t.audioOut * p.audioOutUsd);
 
 // Money is worked out from each session's own cost, rate and margin. In paise.
 const googlePaise = sql<number>`coalesce(sum(${voiceSessions.costMicroUsd} / 1000000.0 * ${voiceSessions.usdInr} * 100), 0)::float8`;
@@ -70,6 +73,7 @@ export const usageTotals = {
   turns: total(voiceSessions.turns),
   textInTokens: total(voiceSessions.textInTokens),
   audioInTokens: total(voiceSessions.audioInTokens),
+  imageInTokens: total(voiceSessions.imageInTokens),
   textOutTokens: total(sql`${voiceSessions.textOutTokens} + ${voiceSessions.thoughtTokens}`),
   audioOutTokens: total(voiceSessions.audioOutTokens),
   googlePaise,
@@ -111,6 +115,12 @@ const startMessage = z.object({
   resumeHandle: z.string().max(4000).optional(),
 });
 
+/** A photo the user shows during the conversation, already shrunk by the app. */
+const imageMessage = z.object({ data: z.string().min(100).max(950_000).regex(/^[A-Za-z0-9+/]+={0,2}$/) });
+const PHOTO_SETTLE_MS = 1500;
+const PHOTO_NOTE =
+  "[App] The user just shared this photo. Say in a sentence what it is, then offer the ways its details could be added to RMS using your tools, with show_options. Change nothing until they choose.";
+
 /** The same rules as the rest of the API: a signed-in owner or manager, a live subscription, the feature on. */
 async function authorise(token: string) {
   let userId: number;
@@ -132,7 +142,7 @@ function converse(client: WebSocket, token: string) {
   const who = authorise(token);
   who.catch(() => undefined); // reported when the conversation starts
   const startedAt = Date.now();
-  const used = { turns: 0, textIn: 0, audioIn: 0, textOut: 0, audioOut: 0, thought: 0, cost: 0 };
+  const used = { turns: 0, textIn: 0, audioIn: 0, imageIn: 0, textOut: 0, audioOut: 0, thought: 0, cost: 0 };
   let gemini: Session | null = null;
   let pricing: Pricing;
   let record: number | null = null;
@@ -153,6 +163,7 @@ function converse(client: WebSocket, token: string) {
       turns: used.turns,
       textInTokens: used.textIn,
       audioInTokens: used.audioIn,
+      imageInTokens: used.imageIn,
       textOutTokens: used.textOut,
       audioOutTokens: used.audioOut,
       thoughtTokens: used.thought,
@@ -187,7 +198,7 @@ function converse(client: WebSocket, token: string) {
     if (message.usageMetadata) {
       const tokens = tokensOf(message.usageMetadata);
       used.turns++;
-      for (const key of ["textIn", "audioIn", "textOut", "audioOut", "thought"] as const) used[key] += tokens[key];
+      for (const key of ["textIn", "audioIn", "imageIn", "textOut", "audioOut", "thought"] as const) used[key] += tokens[key];
       used.cost += costMicroUsd(tokens, pricing);
       save();
     }
@@ -223,6 +234,8 @@ function converse(client: WebSocket, token: string) {
         outputAudioTranscription: {},
         sessionResumption: options.resumeHandle ? { handle: options.resumeHandle } : {},
         contextWindowCompression: { slidingWindow: {} },
+        // Enough detail to read the small print on a bill.
+        mediaResolution: MediaResolution.MEDIA_RESOLUTION_HIGH,
       },
       callbacks: {
         onmessage: fromGemini,
@@ -262,7 +275,13 @@ function converse(client: WebSocket, token: string) {
     if (!gemini || over) return;
     try {
       if (message.type === "audio") gemini.sendRealtimeInput({ audio: { data: String(message.data), mimeType: "audio/pcm;rate=16000" } });
-      else if (message.type === "text") {
+      else if (message.type === "image") {
+        const picture = imageMessage.parse(message);
+        stillTalking();
+        gemini.sendRealtimeInput({ video: { data: picture.data, mimeType: "image/jpeg" } });
+        // The words follow once the picture has been taken in: sent together, they're answered without it.
+        setTimeout(() => !over && gemini?.sendRealtimeInput({ text: PHOTO_NOTE }), PHOTO_SETTLE_MS);
+      } else if (message.type === "text") {
         stillTalking();
         gemini.sendRealtimeInput({ text: String(message.text) });
       } else if (message.type === "toolResponse" && Array.isArray(message.responses)) {

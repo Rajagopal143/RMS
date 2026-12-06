@@ -1,9 +1,10 @@
 /**
- * The conversation, floating over the page like WhatsApp messages: no window, no background.
+ * The conversation, floating over the page on a soft, mostly clear white glass, in the RMS look:
+ * turmeric for what you say, white paper for the replies, and a ticket for anything to confirm.
  * Only the newest three messages show; older ones are a scroll away.
  */
-import { useLayoutEffect, useRef, useState, type ReactNode } from "react";
-import { Check } from "lucide-react";
+import { useLayoutEffect, useRef, useState, type CSSProperties, type ReactNode } from "react";
+import { ArrowRight, Check } from "lucide-react";
 import { Input } from "@workspace/ui/components/input";
 import { cn } from "@workspace/ui/lib/utils";
 import type { Plan } from "./tools";
@@ -12,6 +13,8 @@ export interface Line {
   id: number;
   who: "you" | "assistant" | "app";
   text: string;
+  /** A photo the user shared, as a data URL. */
+  photo?: string;
   /** When it was said, in milliseconds. */
   at: number;
   /** Still being transcribed. */
@@ -32,18 +35,32 @@ export interface Pending {
 
 const VISIBLE = 3;
 
+/** Two straight fades, one across and one down, kept only where they overlap: soft sides, square corners. */
+const FADED_SIDES: CSSProperties = {
+  maskImage: [
+    "linear-gradient(to right, transparent, #000 3.5rem, #000 calc(100% - 1rem), transparent)",
+    "linear-gradient(to bottom, transparent, #000 4rem, #000 calc(100% - 1.25rem), transparent)",
+  ].join(", "),
+  maskComposite: "intersect",
+};
+
 const clock = (at: number) => new Date(at).toLocaleTimeString("en-IN", { hour: "numeric", minute: "2-digit" });
 
 export function FloatingChat({
   lines,
   pending,
+  choices,
   onConfirm,
   onCancel,
+  onChoose,
 }: {
   lines: Line[];
   pending: Pending[];
+  /** Ways forward the assistant offered, to tap instead of saying. */
+  choices: string[];
   onConfirm: (p: Pending, password?: string) => void;
   onCancel: (p: Pending) => void;
+  onChoose: (choice: string) => void;
 }) {
   const scroller = useRef<HTMLDivElement>(null);
   /** Stay at the newest message, unless the user has scrolled up to read older ones. */
@@ -60,62 +77,75 @@ export function FloatingChat({
     const height = first ? el.scrollHeight - first.offsetTop : el.scrollHeight;
     el.style.maxHeight = `min(${height}px, 65svh)`;
     el.scrollTop = follow.current ? el.scrollHeight : from;
-  }, [lines, pending]);
+  }, [lines, pending, choices]);
+
+  // No glass before anything has been said.
+  if (lines.length === 0 && pending.length === 0 && choices.length === 0) return null;
 
   return (
-    <div
-      ref={scroller}
-      onScroll={(e) => {
-        const el = e.currentTarget;
-        follow.current = el.scrollHeight - el.scrollTop - el.clientHeight < 24;
-      }}
-      role="log"
-      aria-label="Conversation"
-      // The empty space lets clicks through to the page; only the messages themselves catch them.
-      className="pointer-events-none relative flex w-full flex-col gap-1.5 overflow-y-auto overscroll-contain px-2 py-1 [scrollbar-width:none]"
-    >
-      {lines.map((l) =>
-        l.who === "app" ? (
-          <p
-            key={l.id}
-            className={cn(
-              "pointer-events-auto max-w-[90%] shrink-0 self-center rounded-lg bg-white/95 px-3 py-1 text-center text-xs shadow-md",
-              l.text.startsWith("✓") ? "text-basil" : l.text.startsWith("✗") ? "text-chili" : "text-ink/70",
-            )}
-          >
-            {l.text}
-          </p>
-        ) : (
-          <Bubble key={l.id} mine={l.who === "you"}>
-            <span className="whitespace-pre-wrap break-words">{l.text.trim()}</span>
-            <span className="float-right ml-2 mt-1.5 text-[10px] leading-none text-black/45">{clock(l.at)}</span>
-          </Bubble>
-        ),
-      )}
-      {pending.map((p) => (
-        <ConfirmBubble key={p.id} item={p} onConfirm={onConfirm} onCancel={onCancel} />
-      ))}
+    <div className="relative w-full">
+      {/* The glass: 80% clear. It has no outline and no rounded shape; each straight side just fades out. */}
+      <div aria-hidden className="pointer-events-none absolute -bottom-3 -left-12 -right-2 -top-14 bg-white/20 backdrop-blur-md" style={FADED_SIDES} />
+      <div
+        ref={scroller}
+        onScroll={(e) => {
+          const el = e.currentTarget;
+          follow.current = el.scrollHeight - el.scrollTop - el.clientHeight < 24;
+        }}
+        role="log"
+        aria-label="Conversation"
+        // The empty space lets clicks through to the page; only the messages themselves catch them.
+        className="pointer-events-none relative flex w-full flex-col gap-1.5 overflow-y-auto overscroll-contain px-2 py-1 [scrollbar-width:none]"
+      >
+        {lines.map((l) =>
+          l.who === "app" ? (
+            <p
+              key={l.id}
+              className={cn(
+                "pointer-events-auto max-w-[92%] shrink-0 self-center rounded-md px-3 py-1 text-center text-xs font-medium",
+                l.text.startsWith("✓") ? "bg-basil text-white" : l.text.startsWith("✗") ? "bg-chili text-white" : "bg-ink text-white/85",
+              )}
+            >
+              {l.text}
+            </p>
+          ) : (
+            <Bubble key={l.id} mine={l.who === "you"}>
+              {/* A fixed size, so the window can be measured before the picture has loaded. */}
+              {l.photo && <img src={l.photo} alt="Photo you shared" className="mb-1 block h-36 w-48 max-w-full rounded-md bg-black/5 object-contain" />}
+              <span className="whitespace-pre-wrap break-words">{l.text.trim()}</span>
+              <span className="tabular mt-1 block text-right text-[10px] leading-none text-ink/55">{clock(l.at)}</span>
+            </Bubble>
+          ),
+        )}
+        {pending.map((p) => (
+          <ConfirmBubble key={p.id} item={p} onConfirm={onConfirm} onCancel={onCancel} />
+        ))}
+        {choices.length > 0 && (
+          <div role="group" aria-label="Choose one" className="pointer-events-auto ml-1.5 flex w-[85%] shrink-0 flex-col gap-1">
+            {choices.map((c) => (
+              <button key={c} onClick={() => onChoose(c)} className="flex items-center justify-between gap-2 rounded-md border border-turmeric bg-ink px-3 py-2 text-left text-sm font-medium text-white hover:bg-turmeric hover:text-ink">
+                {c}
+                <ArrowRight aria-hidden className="size-4 shrink-0" />
+              </button>
+            ))}
+          </div>
+        )}
+      </div>
     </div>
   );
 }
 
-/** A WhatsApp-style bubble: mine are green on the right, the assistant's white on the left, each with a tail. */
+/** Yours in turmeric on the right; the assistant's on ticket paper on the left, edged in turmeric. */
 function Bubble({ mine, children }: { mine: boolean; children: ReactNode }) {
   return (
     <div
       data-message
       className={cn(
-        "pointer-events-auto relative max-w-[85%] shrink-0 rounded-lg px-2.5 py-1.5 text-sm leading-snug text-[#111b21] shadow-md",
-        mine ? "mr-1.5 self-end rounded-tr-none bg-[#d9fdd3]" : "ml-1.5 self-start rounded-tl-none bg-white",
+        "pointer-events-auto max-w-[85%] shrink-0 rounded-md px-3 py-1.5 text-sm leading-snug text-ink shadow-sm",
+        // The reply's paper needs an edge to stand out from the white glass.
+        mine ? "self-end bg-turmeric" : "self-start border border-l-4 border-border border-l-turmeric bg-ticket",
       )}
     >
-      <span
-        aria-hidden
-        className={cn(
-          "absolute top-0 size-2",
-          mine ? "-right-1.5 bg-[#d9fdd3] [clip-path:polygon(0_0,100%_0,0_100%)]" : "-left-1.5 bg-white [clip-path:polygon(0_0,100%_0,100%_100%)]",
-        )}
-      />
       <span className="sr-only">{mine ? "You: " : "Assistant: "}</span>
       {children}
     </div>
@@ -126,14 +156,16 @@ function ConfirmBubble({ item, onConfirm, onCancel }: { item: Pending; onConfirm
   const [password, setPassword] = useState("");
   return (
     <form
-      className="pointer-events-auto ml-1.5 w-[85%] shrink-0 self-start overflow-hidden rounded-lg rounded-tl-none bg-white text-sm text-[#111b21] shadow-lg"
+      // The RMS ticket: nothing is saved until it's confirmed.
+      className="ticket pointer-events-auto w-[92%] shrink-0 self-start text-sm"
       onSubmit={(e) => {
         e.preventDefault();
         onConfirm(item, item.plan.needsPassword ? password : undefined);
       }}
     >
-      <div className="px-2.5 py-2">
-        <p>{item.plan.summary}</p>
+      <div className="px-3 py-2">
+        {/* A list of many records scrolls, so every line can be checked before confirming. */}
+        <p className="max-h-48 overflow-y-auto whitespace-pre-line break-words">{item.plan.summary}</p>
         {item.plan.needsPassword && (
           <Input
             type="password"
@@ -145,13 +177,14 @@ function ConfirmBubble({ item, onConfirm, onCancel }: { item: Pending; onConfirm
             aria-label="New login password"
           />
         )}
-        {!item.needsTap && <p className="mt-1 text-xs text-black/45">Say “yes”, or tap Confirm</p>}
+        {!item.needsTap && <p className="mt-1 text-xs text-muted-foreground">Say “yes”, or tap Confirm</p>}
       </div>
-      <div className="grid grid-cols-2 divide-x border-t font-semibold">
-        <button type="button" className="py-2 text-chili hover:bg-black/5" onClick={() => onCancel(item)}>
+      <hr className="ticket-rule mx-3" />
+      <div className="grid grid-cols-2 gap-2 p-2 font-sans font-semibold">
+        <button type="button" className="rounded-md border py-2 text-chili hover:bg-muted" onClick={() => onCancel(item)}>
           Cancel
         </button>
-        <button className="flex items-center justify-center gap-1 py-2 text-basil hover:bg-black/5 disabled:opacity-40" disabled={item.plan.needsPassword && password.length < 6}>
+        <button className="flex items-center justify-center gap-1 rounded-md bg-basil py-2 text-white hover:brightness-110 disabled:opacity-40" disabled={item.plan.needsPassword && password.length < 6}>
           <Check className="size-4" /> Confirm
         </button>
       </div>

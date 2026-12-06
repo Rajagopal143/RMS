@@ -1,2 +1,32 @@
 @import "../../../packages/ui/src/styles/globals.css";
 @import "../../../packages/shared/src/theme.css";
+
+/* ---- Report animations: tiles and cards arrive, bars grow from their baseline ---- */
+@keyframes rise {
+  from {
+    opacity: 0;
+    transform: translateY(10px);
+  }
+}
+
+@keyframes grow-across {
+  from {
+    transform: scaleX(0);
+  }
+}
+
+.rise {
+  animation: rise 480ms cubic-bezier(0.2, 0.8, 0.2, 1) both;
+}
+
+.grow-across {
+  transform-origin: left;
+  animation: grow-across 800ms cubic-bezier(0.2, 0.8, 0.2, 1) both;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .rise,
+  .grow-across {
+    animation: none;
+  }
+}

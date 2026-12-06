@@ -23,9 +23,18 @@ assigned one or more categories, and each cook's screen shows only their own foo
 1. **The order.** A cashier makes a bill (dine-in or takeaway), or a waiter picks a
    table on their phone and sends foods to the kitchen. A table's order stays open, so later
    rounds join the same bill.
-2. **The kitchen.** Each food appears only for cooks assigned to its category, oldest bill
-   first. A cook taps **Start**, then **Done**. Kitchen printers print a KOT with just the
-   foods for the categories they cover.
+2. **The kitchen.** Each food appears only for cooks assigned to its category, in the order
+   asked for, with the tables wanting it in small. Everything still pending of a food sits on one
+   line, at the place of its oldest order. The big number is what that order wants; **Total
+   pending** is underneath, with a button for each count made at once (oldest orders first). A
+   food asked for differently (a note) gets its own line. Swiping or **Finish** marks the big
+   number. A headphone (play/pause) or keypad (`+`) does the same for the top food, and a double
+   press brings it back; phones don't pass headphone volume buttons to web apps.
+   Kitchen printers print a KOT with just the foods for the categories they cover.
+
+   **Changing a bill.** Waiters can change or remove food that isn't cooked yet. The owner,
+   managers and cashiers can add or remove food on any bill with **Edit bill**, paid ones
+   included (the cash or UPI figure follows the new total).
 3. **Handover.** Cooked takeaway goes to **packing**, which checks the items off
    and hands the order over. Table food goes back to the **waiter**, who is alerted the moment
    it's ready and serves it.
@@ -108,7 +117,7 @@ Both web apps install like an app: `apps/worker` as **RMS Worker** (waiters, coo
 - **Android (Chrome):** menu → **Add to Home screen** (or **Install app** when offered).
 
 It then opens full screen with its own icon. Alerts chime and, on Android, **vibrate**; tap
-**Turn on alerts** once after opening it (browsers only allow sound and vibration after a tap).
+Alerts are on from the start (sound begins after the first tap, which browsers require). An iPhone can't vibrate from a web page, so on iPhone add the app to the Home Screen and tap **Allow**: the server then sends real notifications that ring and vibrate, even when locked.
 
 Over plain `http://` on your Wi-Fi, Chrome treats the page as insecure, so it won't offer a full
 install, pop-up notifications or offline mode, and the add-to-home-screen result is a shortcut.

@@ -36,7 +36,7 @@ export const errorHandler: ErrorRequestHandler = (err, _req, res, _next) => {
   }
   const code = err?.code ?? err?.cause?.code;
   if (code === "23505") {
-    res.status(409).json({ error: "That name or email is already in use" });
+    res.status(409).json({ error: "That name, username or email is already in use" });
     return;
   }
   console.error(err);

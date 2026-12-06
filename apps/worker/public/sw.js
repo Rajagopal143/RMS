@@ -82,6 +82,32 @@ self.addEventListener("fetch", (event) => {
 });
 
 // Tapping a notification brings the RMS window back to the front.
+// Sent by the server. This is what makes an iPhone (app on the Home Screen) ring and vibrate.
+self.addEventListener("push", (event) => {
+  let data = {};
+  try {
+    data = event.data.json();
+  } catch {
+    // a push without readable content still has to show something
+  }
+  // Apple insists every push shows; elsewhere nothing pops up while the app is on screen,
+  // where the chime and vibration already say it.
+  const apple = /iphone|ipad|ipod/i.test(self.navigator.userAgent);
+  event.waitUntil(
+    self.clients.matchAll({ type: "window", includeUncontrolled: true }).then((windows) => {
+      if (!apple && windows.some((w) => w.visibilityState === "visible")) return undefined;
+      return self.registration.showNotification(data.title || "RMS Worker", {
+        body: data.body || "",
+        tag: data.tag || data.title,
+        renotify: true,
+        vibrate: [220, 110, 220],
+        icon: "/icon-192.png",
+        badge: "/favicon.png",
+      });
+    }),
+  );
+});
+
 self.addEventListener("notificationclick", (event) => {
   event.notification.close();
   event.waitUntil(

@@ -1,3 +1,4 @@
+import { billName } from "./bills";
 import { formatMoney, ORDER_TYPE_LABEL, type Order } from "./types";
 
 export type PrintLine =
@@ -22,7 +23,7 @@ function orderHeader(order: Order): PrintLine[] {
     { kind: "row", left: `Order #${order.orderNo}`, right: ORDER_TYPE_LABEL[order.type], bold: true },
     { kind: "text", text: time(order.createdAt) },
   ];
-  if (order.tableNo) lines.push({ kind: "text", text: `Table: ${order.tableNo}`, bold: true });
+  if (order.tableNo) lines.push({ kind: "text", text: `Table: ${order.tableNo}${order.billLabel ? `  ${billName(order)}` : ""}`, bold: true });
   if (order.customerName) lines.push({ kind: "text", text: `Customer: ${order.customerName}` });
   return lines;
 }

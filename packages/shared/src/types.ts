@@ -24,7 +24,9 @@ export type PaymentMode = (typeof PAYMENT_MODES)[number];
 export interface SessionUser {
   id: number;
   name: string;
-  email: string;
+  email: string | null;
+  /** What staff sign in with. */
+  username: string | null;
   role: Role;
   restaurantId: number | null;
   /** For cooks: the food categories they cook. */
@@ -93,10 +95,11 @@ export interface DiningTable {
   isActive: boolean;
 }
 
-/** A table with its open order, if anyone is sitting there. */
+/** A table with its open bills, oldest first. Empty while nobody is sitting there. */
 export interface TableStatus extends DiningTable {
-  order: Order | null;
+  orders: Order[];
 }
+
 
 export interface Printer {
   id: number;
@@ -113,7 +116,9 @@ export interface Printer {
 export interface StaffMember {
   id: number;
   name: string;
-  email: string;
+  email: string | null;
+  /** What staff sign in with. */
+  username: string | null;
   role: Role;
   categoryIds: number[];
   isActive: boolean;
@@ -133,6 +138,8 @@ export interface OrderItem {
   startedAt: string | null;
   doneAt: string | null;
   servedAt: string | null;
+  /** When this food was ordered. */
+  createdAt: string;
 }
 
 export interface Order {
@@ -142,6 +149,7 @@ export interface Order {
   status: OrderStatus;
   tableId: number | null;
   tableNo: string | null;
+  billLabel: string | null;
   customerName: string | null;
   customerPhone: string | null;
   customerAddress: string | null;
@@ -169,6 +177,7 @@ export interface RealtimeEvent {
   orderType?: OrderType;
   status?: OrderStatus;
   tableName?: string | null;
+  billLabel?: string | null;
   /** Items just sent to the kitchen (order.created / items.added). */
   itemIds?: number[];
   /** Role of whoever caused the event, e.g. "waiter". */
@@ -319,7 +328,14 @@ export interface MonthlyProfit {
   profitAfterPending: number;
 }
 
-export const monthLabel = (month: string) => new Date(`${month}-01T00:00:00`).toLocaleDateString("en-IN", { month: "long", year: "numeric" });
+/** Day-by-day figures behind the report charts, oldest first. */
+export interface ReportTrend {
+  days: { day: string; orders: number; sales: number; expenses: number; profit: number }[];
+  /** The last day's sales, by hour of the day. */
+  hours: { hour: number; orders: number; sales: number }[];
+}
+
+export const monthLabel = (month: string) =>new Date(`${month}-01T00:00:00`).toLocaleDateString("en-IN", { month: "long", year: "numeric" });
 
 // ---- Voice usage ----
 
@@ -329,6 +345,7 @@ export interface VoicePricing {
   usdInr: number;
   textInUsd: number;
   audioInUsd: number;
+  imageInUsd: number;
   textOutUsd: number;
   audioOutUsd: number;
   updatedAt?: string;
@@ -340,6 +357,7 @@ export interface VoiceTotals {
   turns: number;
   textInTokens: number;
   audioInTokens: number;
+  imageInTokens: number;
   textOutTokens: number;
   audioOutTokens: number;
   googlePaise: number;

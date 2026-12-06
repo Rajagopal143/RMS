@@ -1,6 +1,6 @@
 import { Router } from "express";
 import bcrypt from "bcryptjs";
-import { eq } from "drizzle-orm";
+import { eq, or } from "drizzle-orm";
 import { z } from "zod";
 import { db, restaurants, users } from "@workspace/db";
 import { assertRestaurantAccess, requireAuth, signToken } from "../lib/auth.js";
@@ -18,6 +18,7 @@ async function sessionUser(userId: number) {
     id: user.id,
     name: user.name,
     email: user.email,
+    username: user.username,
     role: user.role,
     restaurantId: user.restaurantId,
     categoryIds: user.categoryIds,
@@ -26,10 +27,11 @@ async function sessionUser(userId: number) {
 }
 
 authRouter.post("/login", async (req, res) => {
-  const body = parse(z.object({ email: z.string().trim().toLowerCase(), password: z.string() }), req.body);
-  const [user] = await db.select().from(users).where(eq(users.email, body.email));
+  // "email" holds whatever they sign in with: a username or an email address.
+  const body = parse(z.object({ email: z.string().trim().toLowerCase().min(1, "Enter your username"), password: z.string() }), req.body);
+  const [user] = await db.select().from(users).where(or(eq(users.username, body.email), eq(users.email, body.email)));
   if (!user || !(await bcrypt.compare(body.password, user.passwordHash))) {
-    throw new HttpError(401, "Email or password is incorrect");
+    throw new HttpError(401, "Username or password is incorrect");
   }
   if (!user.isActive) throw new HttpError(403, "Your account is disabled. Ask your manager.");
   if (user.restaurantId) await assertRestaurantAccess(user.restaurantId);

@@ -12,7 +12,8 @@
   },
   "exports": {
     ".": "./src/index.ts",
-    "./features": "./src/features.ts"
+    "./features": "./src/features.ts",
+    "./bills": "./src/bills.ts"
   },
   "types": "./src/index.ts",
   "main": "./src/index.ts"

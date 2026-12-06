@@ -245,6 +245,7 @@ const staffColumns = {
   id: users.id,
   name: users.name,
   email: users.email,
+  username: users.username,
   role: users.role,
   categoryIds: users.categoryIds,
   isActive: users.isActive,
@@ -252,7 +253,12 @@ const staffColumns = {
 
 const staffInput = z.object({
   name: z.string().trim().min(1),
-  email: z.email().trim().toLowerCase(),
+  username: z
+    .string()
+    .trim()
+    .toLowerCase()
+    .regex(/^[a-z0-9._-]{3,30}$/, "Use 3 to 30 letters, numbers, dots, dashes or underscores"),
+  email: z.union([z.literal("").transform(() => null), z.email().trim().toLowerCase()]).nullish(),
   password: z.string().min(6, "Use at least 6 characters"),
   role: z.enum(["manager", "cashier", "waiter", "cook", "packer"]),
   categoryIds: z.array(z.number().int()),

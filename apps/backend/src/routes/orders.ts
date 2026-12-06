@@ -2,9 +2,11 @@ import { Router } from "express";
 import { and, asc, desc, eq, gte, inArray, lt, max, ne, notInArray, sql } from "drizzle-orm";
 import { z } from "zod";
 import { categories, db, diningTables, expenses, menuItems, orderItems, orders, users } from "@workspace/db";
+import { MAX_BILL_LABEL, tableMark } from "@workspace/shared/bills";
 import { requireRole, restaurantId } from "../lib/auth.js";
 import { publish, type RealtimeEvent } from "../lib/events.js";
 import { HttpError, idParam, notFound, parse } from "../lib/http.js";
+import { notifyStaff } from "../lib/push.js";
 
 /** Billing, table service, kitchen and packing. */
 export const ordersRouter = Router();
@@ -44,6 +46,7 @@ function orderEvent(type: RealtimeEvent["type"], order: OrderRow, extra: Partial
     orderType: order.type,
     status: order.status,
     tableName: order.tableNo,
+    billLabel: order.billLabel,
     ...extra,
   };
 }
@@ -102,7 +105,54 @@ const orderInput = z.object({
   discount: z.number().int().min(0).default(0),
   paymentMode: z.enum(["cash", "upi", "card"]).nullish(),
   items: z.array(lineInput).min(1, "Add at least one item"),
+  /** Dine-in: add to this open bill of the table. */
+  orderId: z.number().int().nullish(),
+  /** Dine-in: open another bill on the table instead. */
+  newBill: z.boolean().optional(),
+  billLabel: z.string().trim().max(MAX_BILL_LABEL).nullish(),
 });
+
+// ---- Bills on a table ----
+
+const openBills = (tx: Tx, tableId: number) =>
+  tx
+    .select()
+    .from(orders)
+    .where(and(eq(orders.tableId, tableId), notInArray(orders.status, [...CLOSED])))
+    .orderBy(asc(orders.createdAt), asc(orders.id));
+
+/** A label for another bill: the one asked for, or the letter after the latest one on the table. */
+function freeLabel(bills: OrderRow[], wanted?: string | null): string {
+  const taken = new Set(bills.map((b) => b.billLabel?.toLowerCase()));
+  if (wanted) {
+    if (taken.has(wanted.toLowerCase())) throw new HttpError(409, `This table already has a bill called ${wanted}`);
+    return wanted;
+  }
+  // Carry on past the highest letter in use, so a paid bill's letter doesn't jump the queue.
+  const highest = Math.max(64, ...bills.map((b) => (/^[A-Z]$/.test(b.billLabel ?? "") ? b.billLabel!.charCodeAt(0) : 64)));
+  for (let step = 1; step <= 26; step++) {
+    const letter = String.fromCharCode(65 + ((highest - 65 + step) % 26));
+    if (!taken.has(letter.toLowerCase())) return letter;
+  }
+  return String(bills.length + 1);
+}
+
+/** A table's only bill needs no label; once there is a second, every bill on it gets one. */
+async function labelUnlabelled(tx: Tx, bills: OrderRow[]) {
+  for (const bill of bills) {
+    if (bill.billLabel) continue;
+    bill.billLabel = freeLabel(bills);
+    await tx.update(orders).set({ billLabel: bill.billLabel }).where(eq(orders.id, bill.id));
+  }
+}
+
+const nextOrderNo = async (tx: Tx, rid: number) => {
+  const [row] = await tx
+    .select({ next: sql<number>`coalesce(max(${orders.orderNo}), 0)::int + 1` })
+    .from(orders)
+    .where(eq(orders.restaurantId, rid));
+  return row?.next ?? 1;
+};
 
 /** Resolves ordered lines against the menu and prices them. No tax is charged. */
 async function priceLines(rid: number, input: z.infer<typeof lineInput>[]) {
@@ -145,8 +195,9 @@ async function insertItems(tx: Tx, order: OrderRow, lines: Awaited<ReturnType<ty
 }
 
 /**
- * Creates an order, or, for a table that already has an open order, adds the items to it as a new round.
- * Items go straight to the cooks of their categories. Dine-in is billed later, when the table settles.
+ * Creates an order. For a table, the items join one of its open bills as a new round (the only one,
+ * or the one named by orderId), or open another bill with newBill. Items go straight to the cooks of
+ * their categories. Dine-in is paid later, bill by bill.
  */
 ordersRouter.post("/orders", requireRole("owner", "manager", "cashier", "waiter"), async (req, res) => {
   const rid = restaurantId(req);
@@ -170,12 +221,24 @@ ordersRouter.post("/orders", requireRole("owner", "manager", "cashier", "waiter"
     // Serialise order numbering and table opening per restaurant.
     await tx.execute(sql`select pg_advisory_xact_lock(${rid})`);
 
+    let label: string | null = null;
     if (table) {
-      const [open] = await tx
-        .select()
-        .from(orders)
-        .where(and(eq(orders.tableId, table.id), notInArray(orders.status, [...CLOSED])))
-        .limit(1);
+      const bills = await openBills(tx, table.id);
+      let open: OrderRow | undefined;
+      if (body.orderId) {
+        open = bills.find((b) => b.id === body.orderId);
+        if (!open) throw new HttpError(409, "That bill is already closed or belongs to another table");
+      } else if (!body.newBill && bills.length > 1) {
+        throw new HttpError(409, `Table ${table.name} has ${bills.length} bills. Pick one, or start a new bill.`);
+      } else if (!body.newBill) {
+        open = bills[0];
+      }
+      if (!open && bills.length > 0) {
+        await labelUnlabelled(tx, bills);
+        label = freeLabel(bills, body.billLabel);
+      } else if (!open) {
+        label = body.billLabel || null;
+      }
       if (open) {
         const [{ lastRound } = { lastRound: 1 }] = await tx
           .select({ lastRound: max(orderItems.round) })
@@ -195,10 +258,7 @@ ordersRouter.post("/orders", requireRole("owner", "manager", "cashier", "waiter"
       }
     }
 
-    const [{ next } = { next: 1 }] = await tx
-      .select({ next: sql<number>`coalesce(max(${orders.orderNo}), 0)::int + 1` })
-      .from(orders)
-      .where(eq(orders.restaurantId, rid));
+    const next = await nextOrderNo(tx, rid);
     const discount = table ? 0 : Math.min(body.discount, priced.subtotal);
     const [order] = await tx
       .insert(orders)
@@ -208,6 +268,7 @@ ordersRouter.post("/orders", requireRole("owner", "manager", "cashier", "waiter"
         type: body.type,
         tableId: table?.id ?? null,
         tableNo: table?.name ?? null,
+        billLabel: label,
         customerName: body.customerName,
         customerPhone: body.customerPhone,
         notes: body.notes,
@@ -234,6 +295,15 @@ ordersRouter.post("/orders", requireRole("owner", "manager", "cashier", "waiter"
       source: user.role,
     }),
   );
+  const forCooks = result.added.filter((i) => i.categoryId !== null);
+  if (forCooks.length) {
+    void notifyStaff(
+      rid,
+      { roles: ["cook"], categoryIds: categoriesOf(forCooks) },
+      // Cooks work by food, not by table. The number keeps one order's notice from replacing another's.
+      { title: `New food to cook · #${full.orderNo}`, body: forCooks.map((i) => `${i.qty} × ${i.name}`).join(", ") },
+    );
+  }
   res.status(201).json({
     ...full,
     addedItemIds: result.added.map((i) => i.id),
@@ -297,7 +367,253 @@ ordersRouter.get("/tables/status", requireRole("owner", "manager", "cashier", "w
       .where(and(eq(orders.restaurantId, rid), eq(orders.type, "dine_in"), notInArray(orders.status, [...CLOSED])))
       .orderBy(asc(orders.createdAt)),
   );
-  res.json(tables.map((t) => ({ ...t, order: open.find((o) => o.tableId === t.id) ?? null })));
+  res.json(tables.map((t) => ({ ...t, orders: open.filter((o) => o.tableId === t.id) })));
+});
+
+const BILL_STAFF = requireRole("owner", "manager", "cashier", "waiter");
+
+async function openTableBill(rid: number, id: number) {
+  const order = await loadOrder(rid, id);
+  if (order.type !== "dine_in" || !order.tableId) throw new HttpError(400, "Only table bills can be changed this way");
+  if (CLOSED.includes(order.status as (typeof CLOSED)[number])) throw new HttpError(409, "This bill is already closed");
+  return order;
+}
+
+/** Names a bill, e.g. after whoever is paying it. */
+ordersRouter.patch("/orders/:id/bill", BILL_STAFF, async (req, res) => {
+  const rid = restaurantId(req);
+  const { label } = parse(z.object({ label: z.string().trim().min(1, "Enter a name").max(MAX_BILL_LABEL) }), req.body);
+  const order = await openTableBill(rid, idParam(req.params.id));
+  const updated = await db.transaction(async (tx) => {
+    await tx.execute(sql`select pg_advisory_xact_lock(${rid})`);
+    const others = (await openBills(tx, order.tableId!)).filter((b) => b.id !== order.id);
+    const [row] = await tx.update(orders).set({ billLabel: freeLabel(others, label) }).where(eq(orders.id, order.id)).returning();
+    return row!;
+  });
+  await publish(orderEvent("order.updated", updated, { categoryIds: categoriesOf(order.items) }));
+  res.json(await loadOrder(rid, order.id));
+});
+
+const moveInput = z.object({
+  items: z.array(z.object({ itemId: z.number().int(), qty: z.number().int().min(1) })).min(1, "Pick what to move"),
+  /** An open bill of the same table; leave out to move onto a new bill. */
+  toOrderId: z.number().int().nullish(),
+  newLabel: z.string().trim().max(MAX_BILL_LABEL).nullish(),
+});
+
+/**
+ * Splits a table's bill: moves foods, or part of a quantity, to another of its bills or a new one.
+ * Each food keeps its kitchen progress. A bill left with nothing is closed.
+ */
+ordersRouter.post("/orders/:id/move", BILL_STAFF, async (req, res) => {
+  const rid = restaurantId(req);
+  const body = parse(moveInput, req.body);
+  const sourceId = idParam(req.params.id);
+  await openTableBill(rid, sourceId);
+
+  const result = await db.transaction(async (tx) => {
+    await tx.execute(sql`select pg_advisory_xact_lock(${rid})`);
+    // Re-read under the lock: someone else may have just moved or settled.
+    const [source] = await tx.select().from(orders).where(and(eq(orders.id, sourceId), eq(orders.restaurantId, rid)));
+    if (!source || CLOSED.includes(source.status as (typeof CLOSED)[number])) throw new HttpError(409, "This bill is already closed");
+    const bills = await openBills(tx, source.tableId!);
+    const items = await tx.select().from(orderItems).where(eq(orderItems.orderId, source.id));
+    const moves = body.items.map((m) => {
+      const item = items.find((i) => i.id === m.itemId);
+      if (!item || m.qty > item.qty) throw new HttpError(409, "The bill changed. Check it and try again.");
+      return { item, qty: m.qty };
+    });
+    if (new Set(moves.map((m) => m.item.id)).size !== moves.length) throw new HttpError(400, "A food is listed twice");
+
+    let target: OrderRow;
+    if (body.toOrderId) {
+      const found = bills.find((b) => b.id === body.toOrderId && b.id !== source.id);
+      if (!found) throw new HttpError(409, "That bill is already closed or belongs to another table");
+      target = found;
+    } else {
+      if (moves.length === items.length && moves.every((m) => m.qty === m.item.qty)) {
+        throw new HttpError(400, "That's the whole bill. Leave something on it, or move onto an existing bill.");
+      }
+      const mine = bills.find((b) => b.id === source.id)!;
+      await labelUnlabelled(tx, bills);
+      source.billLabel = mine.billLabel;
+      const [created] = await tx
+        .insert(orders)
+        .values({
+          restaurantId: rid,
+          orderNo: await nextOrderNo(tx, rid),
+          type: "dine_in",
+          tableId: source.tableId,
+          tableNo: source.tableNo,
+          billLabel: freeLabel(bills, body.newLabel),
+          subtotal: 0,
+          total: 0,
+          createdBy: req.user!.id,
+        })
+        .returning();
+      target = created!;
+    }
+
+    for (const { item, qty } of moves) {
+      if (qty === item.qty) {
+        await tx.update(orderItems).set({ orderId: target.id }).where(eq(orderItems.id, item.id));
+      } else {
+        await tx.update(orderItems).set({ qty: item.qty - qty }).where(eq(orderItems.id, item.id));
+        const { id: _id, ...copy } = item;
+        await tx.insert(orderItems).values({ ...copy, orderId: target.id, qty });
+      }
+    }
+
+    for (const id of [source.id, target.id]) {
+      const left = await tx.select().from(orderItems).where(eq(orderItems.orderId, id));
+      const subtotal = left.reduce((s, i) => s + i.price * i.qty, 0);
+      const [bill] = await tx.select().from(orders).where(eq(orders.id, id));
+      const discount = Math.min(bill!.discount, subtotal);
+      await tx
+        .update(orders)
+        .set({ subtotal, discount, total: subtotal - discount, ...(left.length === 0 ? { status: "cancelled" as const } : {}) })
+        .where(eq(orders.id, id));
+    }
+    return { sourceId: source.id, targetId: target.id, categoryIds: categoriesOf(moves.map((m) => m.item)) };
+  });
+
+  for (const id of [result.sourceId, result.targetId]) {
+    await syncOrderStatus(id);
+    const bill = await loadOrder(rid, id);
+    await publish(orderEvent("order.updated", bill, { categoryIds: result.categoryIds, source: req.user!.role }));
+  }
+  res.json({ from: await loadOrder(rid, result.sourceId), to: await loadOrder(rid, result.targetId) });
+});
+
+// ---- Changing what's on a bill ----
+
+/**
+ * After foods change: the totals again. On a bill already paid, the payment follows the new total,
+ * so cash and UPI still add up to it. An unpaid bill left with nothing is closed.
+ */
+async function rebill(tx: Tx, order: OrderRow) {
+  const left = await tx.select().from(orderItems).where(eq(orderItems.orderId, order.id));
+  if (left.length === 0 && order.paymentMode) throw new HttpError(409, "A paid bill needs at least one food on it");
+  const subtotal = left.reduce((s, i) => s + i.price * i.qty, 0);
+  const discount = Math.min(order.discount, subtotal);
+  const total = subtotal + order.tax - discount;
+  const paid: Partial<OrderRow> = {};
+  if (order.paymentMode && order.paymentMode !== "card") {
+    const cash =
+      order.paymentMode === "cash" ? total : order.paymentMode === "upi" ? 0 : Math.min(total, Math.max(0, order.paidCash + total - order.total));
+    Object.assign(paid, { paidCash: cash, paidUpi: total - cash, paymentMode: cash === total ? "cash" : cash === 0 ? "upi" : "split" });
+  }
+  await tx
+    .update(orders)
+    .set({ subtotal, discount, total, ...paid, ...(left.length === 0 ? { status: "cancelled" as const } : {}) })
+    .where(eq(orders.id, order.id));
+}
+
+/** The order as it is now, held so nobody else changes the restaurant's bills meanwhile. */
+async function lockOrder(tx: Tx, rid: number, id: number) {
+  await tx.execute(sql`select pg_advisory_xact_lock(${rid})`);
+  const [order] = await tx.select().from(orders).where(and(eq(orders.id, id), eq(orders.restaurantId, rid)));
+  if (!order) throw notFound("Order");
+  if (order.status === "cancelled") throw new HttpError(409, "This order was cancelled");
+  return order;
+}
+
+const isClosed = (order: OrderRow) => CLOSED.includes(order.status as (typeof CLOSED)[number]);
+
+const nextRound = async (tx: Tx, orderId: number) => {
+  const [row] = await tx.select({ last: max(orderItems.round) }).from(orderItems).where(eq(orderItems.orderId, orderId));
+  return (row?.last ?? 0) + 1;
+};
+
+/** Tells every screen, and the cooks if there is new food for them. */
+async function announceEdit(rid: number, orderId: number, categoryIds: number[], source: string, toCook: ItemRow[]) {
+  await syncOrderStatus(orderId);
+  const full = await loadOrder(rid, orderId);
+  await publish(orderEvent("order.updated", full, { categoryIds, source: source as RealtimeEvent["source"] }));
+  const forCooks = toCook.filter((i) => i.categoryId !== null);
+  if (forCooks.length) {
+    void notifyStaff(rid, { roles: ["cook"], categoryIds: categoriesOf(forCooks) }, { title: `New food to cook · #${full.orderNo}`, body: forCooks.map((i) => `${i.qty} × ${i.name}`).join(", ") });
+  }
+  return full;
+}
+
+/**
+ * Changes the quantity or cooking note of a food on a bill; quantity 0 takes it off.
+ * Waiters may only change food that isn't cooked yet. The owner, managers and cashiers may change
+ * any food on any bill that wasn't cancelled, paid ones included.
+ */
+ordersRouter.patch("/orders/:id/items/:itemId", requireRole("owner", "manager", "cashier", "waiter"), async (req, res) => {
+  const rid = restaurantId(req);
+  const body = parse(z.object({ qty: z.number().int().min(0).max(999), notes: z.string().trim().max(200).nullish() }), req.body);
+  const orderId = idParam(req.params.id);
+  const itemId = idParam(req.params.itemId);
+  const user = req.user!;
+
+  const result = await db.transaction(async (tx) => {
+    const order = await lockOrder(tx, rid, orderId);
+    const [item] = await tx.select().from(orderItems).where(and(eq(orderItems.id, itemId), eq(orderItems.orderId, order.id)));
+    if (!item) throw notFound("Item");
+    const waiting = item.status === "pending" || item.status === "cooking";
+    if (user.role === "waiter") {
+      if (isClosed(order)) throw new HttpError(409, "This bill is already closed");
+      // Water and the like never go to a cook: they stay changeable until they're carried out.
+      if (!waiting && !(item.categoryId === null && item.status === "done")) {
+        throw new HttpError(409, `${item.name} is already cooked. Ask the cashier to change it.`);
+      }
+    }
+    let toCook: ItemRow[] = [];
+    if (body.qty === 0) {
+      await tx.delete(orderItems).where(eq(orderItems.id, item.id));
+    } else if (body.qty > item.qty && !waiting && item.categoryId !== null && !isClosed(order)) {
+      // More of a food that's already cooked: the extra portions still have to be made.
+      toCook = await tx
+        .insert(orderItems)
+        .values({
+          orderId: order.id,
+          restaurantId: rid,
+          menuItemId: item.menuItemId,
+          categoryId: item.categoryId,
+          name: item.name,
+          price: item.price,
+          qty: body.qty - item.qty,
+          notes: body.notes === undefined ? item.notes : body.notes || null,
+          round: await nextRound(tx, order.id),
+          addedBy: user.id,
+        })
+        .returning();
+    } else {
+      await tx
+        .update(orderItems)
+        .set({ qty: body.qty, ...(body.notes !== undefined && waiting ? { notes: body.notes || null } : {}) })
+        .where(eq(orderItems.id, item.id));
+      if (body.qty > item.qty && waiting) toCook = [{ ...item, qty: body.qty - item.qty }];
+    }
+    await rebill(tx, order);
+    return { categoryIds: categoriesOf([item]), toCook };
+  });
+
+  res.json(await announceEdit(rid, orderId, result.categoryIds, user.role, result.toCook));
+});
+
+/** The owner, managers and cashiers add food to any bill that wasn't cancelled. On a paid one it's a correction, not a new order. */
+ordersRouter.post("/orders/:id/items", requireRole("owner", "manager", "cashier"), async (req, res) => {
+  const rid = restaurantId(req);
+  const body = parse(z.object({ items: z.array(lineInput).min(1, "Add at least one item") }), req.body);
+  const orderId = idParam(req.params.id);
+  const priced = await priceLines(rid, body.items);
+
+  const result = await db.transaction(async (tx) => {
+    const order = await lockOrder(tx, rid, orderId);
+    let added = await insertItems(tx, order, priced.lines, await nextRound(tx, order.id), req.user!.id);
+    if (order.status === "completed") {
+      const now = new Date();
+      await tx.update(orderItems).set({ status: "served", doneAt: now, servedAt: now }).where(inArray(orderItems.id, added.map((i) => i.id)));
+    }
+    await rebill(tx, order);
+    return { added, toCook: order.status === "completed" ? [] : added };
+  });
+
+  res.json(await announceEdit(rid, orderId, categoriesOf(result.added), req.user!.role, result.toCook));
 });
 
 /** Waiter took food to the table. Marks ready (done) items as served; all of them if none are named. */
@@ -404,29 +720,97 @@ ordersRouter.get("/kitchen/queue", async (req, res) => {
   res.json([...tickets.values()]);
 });
 
-/** One food at a time: Start (pending → cooking), then Done (cooking → done). */
-ordersRouter.patch("/kitchen/items/:id", async (req, res) => {
+/**
+ * Cooked: goes straight to done, there is no start step. The kitchen screen shows one total per
+ * food, so it names every portion behind that total; portions ordered since stay in the queue.
+ */
+ordersRouter.post("/kitchen/done", async (req, res) => {
   const rid = restaurantId(req);
-  const { status } = parse(z.object({ status: z.enum(["cooking", "done"]) }), req.body);
-  const [item] = await db
+  const { itemIds, part } = parse(
+    z
+      .object({
+        itemIds: z.array(z.number().int().positive()).max(500).default([]),
+        /** Only some plates of one line are cooked. */
+        part: z.object({ itemId: z.number().int().positive(), qty: z.number().int().positive() }).optional(),
+      })
+      .refine((v) => v.itemIds.length > 0 || v.part, "Say which food is cooked"),
+    req.body,
+  );
+  const found = await db
     .select()
     .from(orderItems)
-    .where(and(eq(orderItems.id, idParam(req.params.id)), eq(orderItems.restaurantId, rid)));
-  if (!item || item.categoryId === null) throw notFound("Item");
-  const categoryIds = resolveCategories(req, item.categoryId);
-  if (!categoryIds.includes(item.categoryId)) throw new HttpError(403, "This food belongs to another cook's category");
-  const allowedFrom = status === "cooking" ? "pending" : "cooking";
-  if (item.status !== allowedFrom) {
-    throw new HttpError(409, status === "done" ? "Tap Start before marking it done" : "This food is already started");
+    .where(and(inArray(orderItems.id, [...itemIds, ...(part ? [part.itemId] : [])]), eq(orderItems.restaurantId, rid)));
+  if (found.length === 0) throw notFound("Item");
+  for (const item of found) {
+    if (item.categoryId === null) throw notFound("Item");
+    if (!resolveCategories(req, item.categoryId).includes(item.categoryId)) {
+      throw new HttpError(403, "This food belongs to another cook's category");
+    }
   }
-  await db
+  const finished = await db.transaction(async (tx) => {
+    await tx.execute(sql`select pg_advisory_xact_lock(${rid})`);
+    const openOrders = tx.select({ id: orders.id }).from(orders).where(and(eq(orders.restaurantId, rid), notInArray(orders.status, [...CLOSED])));
+    // Only what is still waiting changes, so two cooks finishing the same food can't count it twice.
+    const waiting = (ids: number[]) =>
+      and(eq(orderItems.restaurantId, rid), inArray(orderItems.id, ids), inArray(orderItems.status, ["pending", "cooking"]), inArray(orderItems.orderId, openOrders));
+    const cooked = { status: "done" as const, doneAt: new Date(), cookedBy: req.user!.id };
+    const whole = itemIds.filter((id) => id !== part?.itemId);
+    const done = whole.length ? await tx.update(orderItems).set(cooked).where(waiting(whole)).returning() : [];
+    if (!part) return done;
+    const [line] = await tx.select().from(orderItems).where(waiting([part.itemId]));
+    if (!line) return done;
+    if (part.qty >= line.qty) return [...done, ...(await tx.update(orderItems).set(cooked).where(eq(orderItems.id, line.id)).returning())];
+    // The line is split: the cooked plates go on, the rest keep their place in the queue.
+    await tx.update(orderItems).set({ qty: line.qty - part.qty }).where(eq(orderItems.id, line.id));
+    const { id: _id, ...copy } = line;
+    return [...done, ...(await tx.insert(orderItems).values({ ...copy, ...cooked, qty: part.qty }).returning())];
+  });
+  if (finished.length === 0) throw new HttpError(409, "This food is already finished");
+
+  for (const orderId of new Set(finished.map((i) => i.orderId))) {
+    const mine = finished.filter((i) => i.orderId === orderId);
+    const changed = await syncOrderStatus(orderId);
+    const [order] = await db.select().from(orders).where(eq(orders.id, orderId));
+    await publish(orderEvent(changed ? "order.updated" : "item.updated", order!, { categoryIds: categoriesOf(mine) }));
+    if (order!.type === "dine_in") {
+      void notifyStaff(rid, { roles: ["waiter"] }, { title: `Table ${tableMark(order!.tableNo, order!.billLabel)}: food ready`, body: mine.map((i) => `${i.qty} × ${i.name}`).join(", ") });
+    } else if (changed?.status === "packing") {
+      void notifyStaff(rid, { roles: ["packer"] }, { title: `Order #${changed.orderNo} ready to pack`, body: "All its food is cooked." });
+    }
+  }
+  // What was marked, so it can be brought back (a split line is a new item).
+  res.json({ itemIds: finished.map((i) => i.id) });
+});
+
+/** Marked cooked by mistake: puts those portions back on the cooking screen, unless they've already left the kitchen. */
+ordersRouter.post("/kitchen/undo", async (req, res) => {
+  const rid = restaurantId(req);
+  const { itemIds } = parse(z.object({ itemIds: z.array(z.number().int().positive()).min(1).max(500) }), req.body);
+  const found = await db
+    .select()
+    .from(orderItems)
+    .where(and(inArray(orderItems.id, itemIds), eq(orderItems.restaurantId, rid)));
+  if (found.length === 0) throw notFound("Item");
+  for (const item of found) {
+    if (item.categoryId === null) throw notFound("Item");
+    if (!resolveCategories(req, item.categoryId).includes(item.categoryId)) {
+      throw new HttpError(403, "This food belongs to another cook's category");
+    }
+  }
+  const openOrders = db.select({ id: orders.id }).from(orders).where(and(eq(orders.restaurantId, rid), notInArray(orders.status, [...CLOSED])));
+  const back = await db
     .update(orderItems)
-    .set(status === "cooking" ? { status, startedAt: new Date(), cookedBy: req.user!.id } : { status, doneAt: new Date() })
-    .where(eq(orderItems.id, item.id));
-  const changed = await syncOrderStatus(item.orderId);
-  const [order] = await db.select().from(orders).where(eq(orders.id, item.orderId));
-  await publish(orderEvent(changed ? "order.updated" : "item.updated", order!, { categoryIds: [item.categoryId] }));
-  res.status(204).end();
+    .set({ status: "pending", doneAt: null, cookedBy: null })
+    .where(and(inArray(orderItems.id, found.map((i) => i.id)), eq(orderItems.status, "done"), inArray(orderItems.orderId, openOrders)))
+    .returning();
+  if (back.length === 0) throw new HttpError(409, "Too late to bring this back: it has been served or the order closed");
+
+  for (const orderId of new Set(back.map((i) => i.orderId))) {
+    await syncOrderStatus(orderId);
+    const [order] = await db.select().from(orders).where(eq(orders.id, orderId));
+    await publish(orderEvent("order.updated", order!, { categoryIds: categoriesOf(back.filter((i) => i.orderId === orderId)) }));
+  }
+  res.json({ portions: back.reduce((n, i) => n + i.qty, 0) });
 });
 
 // ---- Packing: takeaway orders, once every cook is done ----
@@ -462,6 +846,46 @@ ordersRouter.post("/packing/orders/:id/complete", packingRoles, async (req, res)
 });
 
 // ---- Reports ----
+
+/** A date as YYYY-MM-DD in the server's (the restaurant's) time. */
+const localDay = (d: Date) => `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}-${String(d.getDate()).padStart(2, "0")}`;
+
+/** For the charts: sales and spending day by day for the `days` ending on `date` (oldest first), and that day's sales by hour. */
+ordersRouter.get("/reports/trend", requireRole("owner", "manager"), async (req, res) => {
+  const rid = restaurantId(req);
+  const q = parse(z.object({ date: z.string().regex(/^\d{4}-\d{2}-\d{2}$/), days: z.coerce.number().int().min(2).max(62).default(14) }), req.query);
+  const end = new Date(`${q.date}T00:00:00`);
+  const dayAt = (offset: number) => new Date(end.getFullYear(), end.getMonth(), end.getDate() + offset);
+  const days = Array.from({ length: q.days }, (_, i) => ({ day: localDay(dayAt(i - q.days + 1)), orders: 0, sales: 0, expenses: 0 }));
+  const byDay = new Map(days.map((d) => [d.day, d]));
+  const hours = Array.from({ length: 24 }, (_, hour) => ({ hour, orders: 0, sales: 0 }));
+
+  const sold = await db
+    .select({ createdAt: orders.createdAt, total: orders.total })
+    .from(orders)
+    .where(and(eq(orders.restaurantId, rid), ne(orders.status, "cancelled"), gte(orders.createdAt, dayAt(1 - q.days)), lt(orders.createdAt, dayAt(1))));
+  for (const o of sold) {
+    const day = byDay.get(localDay(o.createdAt));
+    if (!day) continue;
+    day.orders++;
+    day.sales += o.total;
+    if (day.day === q.date) {
+      const hour = hours[o.createdAt.getHours()]!;
+      hour.orders++;
+      hour.sales += o.total;
+    }
+  }
+  const spent = await db
+    .select({ day: expenses.spentOn, total: sql<number>`sum(${expenses.amount})::int` })
+    .from(expenses)
+    .where(and(eq(expenses.restaurantId, rid), gte(expenses.spentOn, days[0]!.day), lt(expenses.spentOn, localDay(dayAt(1)))))
+    .groupBy(expenses.spentOn);
+  for (const e of spent) {
+    const day = byDay.get(e.day);
+    if (day) day.expenses = e.total;
+  }
+  res.json({ days: days.map((d) => ({ ...d, profit: d.sales - d.expenses })), hours });
+});
 
 ordersRouter.get("/reports/summary", requireRole("owner", "manager"), async (req, res) => {
   const rid = restaurantId(req);

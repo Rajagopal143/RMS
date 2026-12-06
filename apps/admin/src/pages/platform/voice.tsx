@@ -70,7 +70,7 @@ export function VoiceUsagePage() {
                       </TableCell>
                       <TableCell className="tabular text-right">{talkTime(r.seconds)}</TableCell>
                       <TableCell className="tabular text-right text-xs">
-                        {thousands(r.textInTokens + r.audioInTokens)} / {thousands(r.textOutTokens + r.audioOutTokens)}
+                        {thousands(r.textInTokens + r.audioInTokens + r.imageInTokens)} / {thousands(r.textOutTokens + r.audioOutTokens)}
                       </TableCell>
                       <TableCell className="tabular text-right">{formatMoney(r.googlePaise)}</TableCell>
                       <TableCell className="tabular text-right font-semibold">{formatMoney(r.chargePaise)}</TableCell>
@@ -118,6 +118,7 @@ const FIELDS: { key: keyof Omit<VoicePricing, "updatedAt">; label: string }[] = 
   { key: "usdInr", label: "Rupees per US dollar" },
   { key: "textInUsd", label: "Google: text in ($ per 1M tokens)" },
   { key: "audioInUsd", label: "Google: audio in ($ per 1M tokens)" },
+  { key: "imageInUsd", label: "Google: photos in ($ per 1M tokens)" },
   { key: "textOutUsd", label: "Google: text and thinking out ($ per 1M)" },
   { key: "audioOutUsd", label: "Google: audio out ($ per 1M tokens)" },
 ];

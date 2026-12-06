@@ -126,7 +126,7 @@ function Nav({ user, collapsed, onLogout }: { user: SessionUser; collapsed: bool
           </>
         )}
         <button
-          onClick={onLogout}
+          onClick={() => confirm("Sign out of RMS?") && onLogout()}
           title="Sign out"
           className={cn("inline-flex items-center gap-1.5 text-white/70 hover:text-white", !collapsed && "mt-3")}
         >

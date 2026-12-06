@@ -238,7 +238,7 @@ const price = z.number().min(0).max(1000);
 /** Applies to conversations from now on; past ones keep the prices they happened at. */
 platformRouter.put("/voice/pricing", async (req, res) => {
   const body = parse(
-    z.object({ marginPercent: z.number().min(0).max(1000), usdInr: z.number().min(1).max(1000), textInUsd: price, audioInUsd: price, textOutUsd: price, audioOutUsd: price }),
+    z.object({ marginPercent: z.number().min(0).max(1000), usdInr: z.number().min(1).max(1000), textInUsd: price, audioInUsd: price, imageInUsd: price, textOutUsd: price, audioOutUsd: price }),
     req.body,
   );
   await currentPricing();

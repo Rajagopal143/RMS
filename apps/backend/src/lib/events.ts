@@ -9,6 +9,7 @@ export interface RealtimeEvent {
   orderType?: string;
   status?: string;
   tableName?: string | null;
+  billLabel?: string | null;
   /** Items just sent to the kitchen (order.created / items.added). */
   itemIds?: number[];
   /** Role of whoever caused the event, e.g. "waiter". */
