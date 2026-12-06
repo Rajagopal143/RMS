@@ -1,5 +1,5 @@
 // Electron main process: hosts the admin UI and talks to printers the browser can't reach.
-const { app, BrowserWindow, ipcMain } = require("electron");
+const { app, BrowserWindow, ipcMain, shell } = require("electron");
 const path = require("node:path");
 const net = require("node:net");
 const fs = require("node:fs");
@@ -12,10 +12,12 @@ const ICON = path.join(__dirname, app.isPackaged ? "../dist/icon-512.png" : "../
 
 function createWindow() {
   mainWindow = new BrowserWindow({
-    width: 1440,
-    height: 920,
-    minWidth: 1100,
-    minHeight: 720,
+    // The desktop app always shows the phone-size screens: the window can be tall but never wide.
+    width: 460,
+    height: 900,
+    minWidth: 360,
+    maxWidth: 520,
+    minHeight: 560,
     title: "RMS Admin",
     icon: ICON,
     backgroundColor: "#F3F4F1",
@@ -105,6 +107,51 @@ ipcMain.handle("printers:print", async (_event, job) => {
       await printSystem(printer.address, html);
     }
     return { ok: true };
+  } catch (err) {
+    return { ok: false, error: err.message };
+  }
+});
+
+// ---- Updates: the installer for this computer is fetched from the website's downloads folder ----
+
+const updater = require("./updater.cjs");
+const UPDATE_BASE = process.env.RMS_UPDATE_URL || updater.DEFAULT_BASE;
+let pendingUpdate = null;
+
+ipcMain.handle("update:version", () => app.getVersion());
+
+ipcMain.handle("update:check", async () => {
+  try {
+    const info = await updater.checkForUpdate({ base: UPDATE_BASE, current: app.getVersion(), platform: process.platform, arch: process.arch });
+    pendingUpdate = info.available ? info : null;
+    return { ok: true, ...info };
+  } catch (err) {
+    return { ok: false, error: err.message };
+  }
+});
+
+ipcMain.handle("update:install", async () => {
+  if (!pendingUpdate) return { ok: false, error: "Check for updates first" };
+  try {
+    const file = await updater.downloadUpdate({
+      base: UPDATE_BASE,
+      info: pendingUpdate,
+      dir: app.getPath("downloads"),
+      onProgress: (fraction) => mainWindow?.webContents.send("update:progress", fraction),
+    });
+    if (process.platform === "linux") {
+      await fs.promises.chmod(file, 0o755);
+      shell.showItemInFolder(file);
+      return { ok: true, done: `Saved to ${file}. Close RMS Admin and open the new file.` };
+    }
+    const failed = await shell.openPath(file);
+    if (failed) return { ok: false, error: `Downloaded to ${file}, but it wouldn't open: ${failed}` };
+    if (process.platform === "win32") {
+      // The installer replaces this app, so it must not be running.
+      setTimeout(() => app.quit(), 1500);
+      return { ok: true, done: "The installer is opening. RMS Admin will close so it can finish." };
+    }
+    return { ok: true, done: "Drag RMS Admin onto Applications and choose Replace, then open it again." };
   } catch (err) {
     return { ok: false, error: err.message };
   }

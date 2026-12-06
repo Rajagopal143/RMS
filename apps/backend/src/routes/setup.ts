@@ -29,8 +29,14 @@ setupRouter.get("/bootstrap", async (req, res) => {
   const [restaurant] = await db.select().from(restaurants).where(eq(restaurants.id, rid));
   const sub = await activeSubscription(rid);
   const plan = sub ? (await db.select().from(plans).where(eq(plans.id, sub.planId)))[0] : null;
+  const [kitchen] = await db
+    .select({ n: count() })
+    .from(users)
+    .where(and(eq(users.restaurantId, rid), eq(users.isActive, true), inArray(users.role, ["cook", "packer"])));
   res.json({
     restaurant,
+    /** False when nobody can cook or pack: bills are then just bills, with no live orders. */
+    hasKitchen: (kitchen?.n ?? 0) > 0,
     features: await enabledFeatures(rid),
     subscription: sub && { ...sub, planName: plan?.name ?? null, maxStaff: plan?.maxStaff ?? null },
     categories: await db.select().from(categories).where(eq(categories.restaurantId, rid)).orderBy(asc(categories.sortOrder), asc(categories.id)),

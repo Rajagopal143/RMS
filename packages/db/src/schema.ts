@@ -188,12 +188,15 @@ export const orders = pgTable(
     paidCash: integer("paid_cash").notNull().default(0),
     paidUpi: integer("paid_upi").notNull().default(0),
     createdBy: integer("created_by").references(() => users.id, { onDelete: "set null" }),
+    /** Set by a bill made offline in the desktop app. Sending it again (a lost reply) finds this order instead of making another. */
+    clientRef: text("client_ref"),
     createdAt: createdAt(),
     cookedAt: timestamp("cooked_at", { withTimezone: true }),
     completedAt: timestamp("completed_at", { withTimezone: true }),
   },
   (t) => [
     uniqueIndex("orders_restaurant_no_idx").on(t.restaurantId, t.orderNo),
+    uniqueIndex("orders_client_ref_idx").on(t.restaurantId, t.clientRef),
     index("orders_restaurant_status_idx").on(t.restaurantId, t.status),
     index("orders_table_idx").on(t.tableId),
   ],

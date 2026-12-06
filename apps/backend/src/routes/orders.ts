@@ -110,6 +110,12 @@ const orderInput = z.object({
   /** Dine-in: open another bill on the table instead. */
   newBill: z.boolean().optional(),
   billLabel: z.string().trim().max(MAX_BILL_LABEL).nullish(),
+  /** Bill only: nothing goes to the kitchen, the foods count as served. A restaurant with no cook or packer logins always works this way. */
+  direct: z.boolean().optional(),
+  /** From the desktop app's offline queue: the same bill sent twice is made once. */
+  clientRef: z.string().trim().min(8).max(64).optional(),
+  /** When an offline bill was really made. */
+  madeAt: z.iso.datetime().optional(),
 });
 
 // ---- Bills on a table ----
@@ -171,7 +177,7 @@ async function priceLines(rid: number, input: z.infer<typeof lineInput>[]) {
   return { lines, subtotal };
 }
 
-async function insertItems(tx: Tx, order: OrderRow, lines: Awaited<ReturnType<typeof priceLines>>["lines"], round: number, userId: number) {
+async function insertItems(tx: Tx, order: OrderRow, lines: Awaited<ReturnType<typeof priceLines>>["lines"], round: number, userId: number, direct = false) {
   return tx
     .insert(orderItems)
     .values(
@@ -187,11 +193,20 @@ async function insertItems(tx: Tx, order: OrderRow, lines: Awaited<ReturnType<ty
         notes: line.notes,
         round,
         addedBy: userId,
-        status: item.categoryId === null ? ("done" as const) : ("pending" as const),
-        doneAt: item.categoryId === null ? new Date() : null,
+        status: direct ? ("served" as const) : item.categoryId === null ? ("done" as const) : ("pending" as const),
+        doneAt: direct || item.categoryId === null ? new Date() : null,
       })),
     )
     .returning();
+}
+
+/** True when someone is signed up to cook or pack. Without them a bill is only a bill: nothing waits on a kitchen. */
+async function hasKitchenStaff(rid: number) {
+  const [row] = await db
+    .select({ n: sql<number>`count(*)::int` })
+    .from(users)
+    .where(and(eq(users.restaurantId, rid), eq(users.isActive, true), inArray(users.role, ["cook", "packer"])));
+  return (row?.n ?? 0) > 0;
 }
 
 /**
@@ -216,10 +231,19 @@ ordersRouter.post("/orders", requireRole("owner", "manager", "cashier", "waiter"
   }
 
   const priced = await priceLines(rid, body.items);
+  if (body.direct && body.type !== "takeaway") throw new HttpError(400, "A bill-only sale is for takeaway");
+  // Nobody to cook or pack (or the desktop app sent it from its offline queue): just the bill, counted in sales at once.
+  const direct = !!body.direct || !(await hasKitchenStaff(rid));
+  const madeAt = body.madeAt ? new Date(Math.min(new Date(body.madeAt).getTime(), Date.now())) : null;
 
   const result = await db.transaction(async (tx) => {
     // Serialise order numbering and table opening per restaurant.
     await tx.execute(sql`select pg_advisory_xact_lock(${rid})`);
+
+    if (body.clientRef) {
+      const [again] = await tx.select().from(orders).where(and(eq(orders.restaurantId, rid), eq(orders.clientRef, body.clientRef)));
+      if (again) return { order: again, added: [] as ItemRow[], isNew: false, duplicate: true };
+    }
 
     let label: string | null = null;
     if (table) {
@@ -244,7 +268,7 @@ ordersRouter.post("/orders", requireRole("owner", "manager", "cashier", "waiter"
           .select({ lastRound: max(orderItems.round) })
           .from(orderItems)
           .where(eq(orderItems.orderId, open.id));
-        const added = await insertItems(tx, open, priced.lines, (lastRound ?? 1) + 1, user.id);
+        const added = await insertItems(tx, open, priced.lines, (lastRound ?? 1) + 1, user.id, direct);
         const [updated] = await tx
           .update(orders)
           .set({
@@ -254,7 +278,7 @@ ordersRouter.post("/orders", requireRole("owner", "manager", "cashier", "waiter"
           })
           .where(eq(orders.id, open.id))
           .returning();
-        return { order: updated!, added, isNew: false };
+        return { order: updated!, added, isNew: false, duplicate: false };
       }
     }
 
@@ -280,14 +304,24 @@ ordersRouter.post("/orders", requireRole("owner", "manager", "cashier", "waiter"
         paidCash: !table && body.paymentMode === "cash" ? priced.subtotal - discount : 0,
         paidUpi: !table && body.paymentMode === "upi" ? priced.subtotal - discount : 0,
         createdBy: user.id,
+        clientRef: body.clientRef ?? null,
+        ...(madeAt ? { createdAt: madeAt } : {}),
+        // A takeaway with no kitchen is finished as soon as it's paid.
+        ...(direct && !table ? { status: "completed" as const, cookedAt: madeAt ?? new Date(), completedAt: madeAt ?? new Date() } : {}),
       })
       .returning();
-    const added = await insertItems(tx, order!, priced.lines, 1, user.id);
-    return { order: order!, added, isNew: true };
+    const added = await insertItems(tx, order!, priced.lines, 1, user.id, direct);
+    return { order: order!, added, isNew: true, duplicate: false };
   });
 
-  await syncOrderStatus(result.order.id);
-  const full = await loadOrder(rid, result.order.id);
+  const full = await (async () => {
+    if (!result.duplicate) await syncOrderStatus(result.order.id);
+    return loadOrder(rid, result.order.id);
+  })();
+  if (result.duplicate) {
+    res.status(200).json({ ...full, addedItemIds: [], noCookCategories: [] });
+    return;
+  }
   await publish(
     orderEvent(result.isNew ? "order.created" : "items.added", full, {
       itemIds: result.added.map((i) => i.id),
@@ -295,7 +329,7 @@ ordersRouter.post("/orders", requireRole("owner", "manager", "cashier", "waiter"
       source: user.role,
     }),
   );
-  const forCooks = result.added.filter((i) => i.categoryId !== null);
+  const forCooks = direct ? [] : result.added.filter((i) => i.categoryId !== null);
   if (forCooks.length) {
     void notifyStaff(
       rid,
@@ -307,7 +341,7 @@ ordersRouter.post("/orders", requireRole("owner", "manager", "cashier", "waiter"
   res.status(201).json({
     ...full,
     addedItemIds: result.added.map((i) => i.id),
-    noCookCategories: await categoriesWithoutCook(rid, categoriesOf(result.added)),
+    noCookCategories: direct ? [] : await categoriesWithoutCook(rid, categoriesOf(result.added)),
   });
 });
 

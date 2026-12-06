@@ -136,6 +136,51 @@ pnpm desktop
 It loads the admin app and adds printing over USB, network (ESC/POS on port 9100) and
 Bluetooth serial. In a plain browser, bills and tickets open the print dialog instead.
 
+### Working without the internet (desktop app)
+
+The desktop app keeps a copy of the signed-in user, the menu, tables and printers, so it opens and bills with no
+connection. A **takeaway** bill made while the server can't be reached is printed, saved on that computer and
+shown in an amber bar ("Working offline… N waiting"). When the internet is back, the app sends the saved bills
+one by one, oldest first, and says how many went; a bill the server refuses stays in the bar with the reason and
+**Try again** / **Discard** buttons. Each bill carries its own reference, so one that was sent but never
+acknowledged is never made twice. Tables, other pages and signing in still need the internet, and offline bills
+use the receipt number printed at the time until the server gives them theirs.
+
+### Billing from the keyboard
+
+On the Billing page just start typing: the first matching dish is highlighted (arrow keys move it), **Enter** asks
+how many in the dish's own card, **Enter** again adds it, clears the search and waits for the next dish.
+**Delete** or **Escape** clears the search. **Ctrl+S** (or **Shift+S**, when the search box is empty and there
+is something on the bill) places the order and prints the bill.
+
+### Restaurants with no kitchen
+
+If a restaurant has no active cook or packing login, a bill is only a bill: nothing is sent to a kitchen, the
+foods count as served, a takeaway is completed at once and counts in sales and profit that day, and no KOT is
+printed. The same bill-only mode is what offline bills use.
+
+### Updating the desktop app
+
+The installed app has its screens built in, so a new version means a new installer. The sidebar shows
+the **version** and a **Check for updates** button (it also checks by itself on start and every 6
+hours). When a newer version is on the server the button turns into **Update to X**: it downloads the
+installer for that computer, checks its fingerprint, and opens it (Windows closes the app so the installer
+can replace it; on Mac, drag the app onto Applications and choose Replace; on Linux the new file is
+shown in its folder).
+
+To release one: raise `version` in `apps/admin/package.json`, build the installers
+(`pnpm --filter admin desktop:pack`, plus `-- --mac --win --linux --x64` and `-- --mac --arm64` for the
+other systems), then
+
+```bash
+bash deploy/publish-desktop.sh "What's new in this version"
+```
+
+This uploads the installers to the website's downloads folder under their usual names and writes
+`downloads/latest.json`. Computers that already have the update button pick it up; version 1.0.0 installs
+have no button and must be reinstalled once. Mac installers aren't code-signed, so a Mac can't swap the app by
+itself: the button gets the installer, you replace the app.
+
 ### Demo logins
 
 Seeded when `SEED_DEMO=true` (the default in `docker-compose.yml`):

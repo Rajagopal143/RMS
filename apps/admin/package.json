@@ -1,7 +1,7 @@
 {
   "name": "admin",
   "private": true,
-  "version": "1.0.0",
+  "version": "1.2.0",
   "type": "module",
   "scripts": {
     "dev": "vite",
@@ -32,8 +32,7 @@
       "category": "public.app-category.business",
       "icon": "public/icon-512.png",
       "target": [
-        "dmg",
-        "zip"
+        "dmg"
       ]
     },
     "win": {

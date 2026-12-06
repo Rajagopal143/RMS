@@ -27,6 +27,8 @@ import { useBootstrap, useOptionalBootstrap, useSession } from "../lib/session";
 import { desktop } from "../lib/desktop";
 import { EmptyState, ErrorNote } from "./bits";
 import { RealtimeAlerts } from "./realtime-alerts";
+import { UpdateButton } from "./update-button";
+import { OfflineBar } from "./offline-bar";
 import { VoiceAssistant } from "../assistant/panel";
 
 interface NavItem {
@@ -125,6 +127,7 @@ function Nav({ user, collapsed, onLogout }: { user: SessionUser; collapsed: bool
             </p>
           </>
         )}
+        <UpdateButton collapsed={collapsed} />
         <button
           onClick={() => confirm("Sign out of RMS?") && onLogout()}
           title="Sign out"
@@ -228,13 +231,15 @@ function BootstrapGate() {
   return (
     <>
       <RealtimeAlerts />
+      <OfflineBar />
       {off && !data.features[off] ? (
         <EmptyState title={`${featureInfo(off).label} is switched off`}>This part of the app isn't enabled for your restaurant. Contact support to turn it on.</EmptyState>
       ) : (
         <Outlet />
       )}
       {/* The voice assistant is for whoever runs the restaurant, not for cashiers or floor staff. */}
-      {data.features.assistant && user && ["owner", "manager"].includes(user.role) && <VoiceAssistant />}
+      {/* The installed desktop app has no voice chat. */}
+      {!desktop && data.features.assistant && user && ["owner", "manager"].includes(user.role) && <VoiceAssistant />}
     </>
   );
 }

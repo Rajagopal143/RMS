@@ -23,6 +23,7 @@ import {
 } from "@workspace/shared";
 import { useBootstrap, useSession } from "../lib/session";
 import { printOrder } from "../lib/print";
+import { isOffline, nextOfflineNumber, offlineCapable, queueBill, setOnline, useOnline } from "../lib/offline";
 import { toPaise, useApi } from "../lib/hooks";
 import { EmptyState, ColorDot } from "../components/bits";
 
@@ -93,6 +94,12 @@ export function PosPage() {
   const { data: setup } = useBootstrap();
   const [categoryId, setCategoryId] = useState<number | "all">("all");
   const [query, setQuery] = useState("");
+  /** Keyboard billing: which dish in the list is picked, and the dish whose quantity is being typed in its own card. */
+  const [cursor, setCursor] = useState(0);
+  const [qtyFor, setQtyFor] = useState<{ id: number; text: string } | null>(null);
+  const [searchFocused, setSearchFocused] = useState(false);
+  const searchRef = useRef<HTMLInputElement>(null);
+  const online = useOnline();
   const { user } = useSession();
   const [params, setParams] = useSearchParams();
   // Several customers can be on hold at once, one tab each. They're kept in this browser so a held bill survives leaving the page.
@@ -137,7 +144,8 @@ export function PosPage() {
   const setPaymentMode = field("paymentMode");
   const setCashPart = field("cashPart");
   // The kitchen ticket and (for takeaway) the bill always print when a printer is set up for them.
-  const printKot = true;
+  // With nobody to cook or pack, a bill is only a bill: no kitchen ticket, nothing live.
+  const printKot = setup!.hasKitchen !== false;
   const printBill = true;
   const [busy, setBusy] = useState(false);
 
@@ -146,11 +154,12 @@ export function PosPage() {
   const byId = useMemo(() => new Map(menuItems.map((m) => [m.id, m])), [menuItems]);
   const categoryColor = (id: number | null) => categories.find((c) => c.id === id)?.color ?? "#9aa0a6";
 
-  const visible = menuItems.filter(
-    (m) =>
-      (categoryId === "all" || m.categoryId === categoryId) &&
-      (!query || m.name.toLowerCase().includes(query.toLowerCase())),
-  );
+  const needle = query.trim().toLowerCase();
+  // Names that start with what was typed come first, so the first dish is the one most likely meant.
+  const visible = menuItems
+    .filter((m) => (categoryId === "all" || m.categoryId === categoryId) && (!needle || m.name.toLowerCase().includes(needle)))
+    .sort((a, b) => (needle ? Number(!a.name.toLowerCase().startsWith(needle)) - Number(!b.name.toLowerCase().startsWith(needle)) : 0));
+  const picked = visible[Math.min(cursor, Math.max(visible.length - 1, 0))];
 
   const lines = cart.map((l) => ({ ...l, item: byId.get(l.menuItemId)! })).filter((l) => l.item);
   const subtotal = lines.reduce((s, l) => s + l.item.price * l.qty, 0);
@@ -175,6 +184,32 @@ export function PosPage() {
       if (found) return c.map((l) => (l === found ? { ...l, qty: l.qty + 1 } : l));
       return [...c, { menuItemId: item.id, qty: 1, notes: "" }];
     });
+  }
+
+  /** Puts several of a dish in at once (the quantity typed on the keyboard). */
+  function addMany(item: MenuItem, n: number) {
+    if (!item.isAvailable || n < 1) return;
+    setCart((c) => {
+      const found = c.find((l) => l.menuItemId === item.id && !l.notes);
+      if (found) return c.map((l) => (l === found ? { ...l, qty: Math.min(l.qty + n, 99) } : l));
+      return [...c, { menuItemId: item.id, qty: Math.min(n, 99), notes: "" }];
+    });
+  }
+
+  /** Asks how many of the picked dish, right in its card. */
+  function askQuantity(item: MenuItem | undefined) {
+    if (!item || !item.isAvailable) return;
+    setQtyFor({ id: item.id, text: "1" });
+  }
+
+  function confirmQuantity(item: MenuItem) {
+    const n = parseInt(qtyFor?.text ?? "", 10);
+    setQtyFor(null);
+    if (n >= 1) addMany(item, n);
+    // Ready for the next dish: the search is cleared and typing starts it again.
+    setQuery("");
+    setCursor(0);
+    setTimeout(() => searchRef.current?.focus(), 0);
   }
 
   function removeOne(item: MenuItem) {
@@ -274,24 +309,105 @@ export function PosPage() {
     }
   }
 
+  /** The server can't be reached: the bill is made, printed and kept on this computer until it can be sent. */
+  async function saveOffline() {
+    const number = nextOfflineNumber();
+    const now = new Date().toISOString();
+    const order: Order = {
+      id: -number,
+      orderNo: number,
+      type: "takeaway",
+      status: "completed",
+      tableId: null,
+      tableNo: null,
+      billLabel: null,
+      customerName: customerName || null,
+      customerPhone: customerPhone || null,
+      customerAddress: null,
+      notes: null,
+      subtotal,
+      tax: 0,
+      discount: discountPaise,
+      total,
+      paymentMode,
+      paidCash: paymentMode === "cash" ? total : 0,
+      paidUpi: paymentMode === "upi" ? total : 0,
+      createdAt: now,
+      completedAt: now,
+      items: lines.map((l, i) => ({
+        id: -(i + 1),
+        orderId: -number,
+        menuItemId: l.menuItemId,
+        categoryId: l.item.categoryId,
+        name: l.item.name,
+        price: l.item.price,
+        qty: l.qty,
+        notes: l.notes || null,
+        status: "served",
+        round: 1,
+        startedAt: null,
+        doneAt: now,
+        servedAt: now,
+        createdAt: now,
+      })),
+    };
+    queueBill({
+      restaurantId: setup!.restaurant.id,
+      number,
+      order,
+      body: {
+        type: "takeaway",
+        customerName: customerName || null,
+        customerPhone: customerPhone || null,
+        discount: discountPaise,
+        paymentMode: paymentMode as "cash" | "upi" | "card",
+        items: cart.map((l) => ({ menuItemId: l.menuItemId, qty: l.qty, notes: l.notes || null })),
+      },
+    });
+    toast.success(`Bill ${number} saved on this computer`, { description: "It will be sent when the internet is back." });
+    closeTab(draft.id, false);
+    const results = await printOrder(order, setup!, { kot: false, bill: printBill });
+    for (const r of results.filter((r) => !r.ok)) toast.error(`${r.label}: ${r.error}`);
+  }
+
   async function placeOrder() {
     setBusy(true);
     try {
-      const order = await api<Order & { addedItemIds: number[]; noCookCategories: string[] }>("/orders", {
-        method: "POST",
-        body: {
-          type,
-          tableId: dineIn ? tableId : null,
-          orderId: dineIn ? (openOrder?.id ?? null) : null,
-          newBill: dineIn && pickedBill === "new",
-          customerName: customerName || null,
-          customerPhone: customerPhone || null,
-          discount: discountPaise,
-          paymentMode,
-          items: cart.map((l) => ({ menuItemId: l.menuItemId, qty: l.qty, notes: l.notes || null })),
-        },
-      });
-      toast.success(dineIn ? `Sent to the kitchen for table ${tableMark(order.tableNo, order.billLabel)}` : `Order #${order.orderNo} sent to the kitchen`);
+      if (offlineCapable && !dineIn && !online) return await saveOffline();
+      let order: Order & { addedItemIds: number[]; noCookCategories: string[] };
+      try {
+        order = await api<Order & { addedItemIds: number[]; noCookCategories: string[] }>("/orders", {
+          method: "POST",
+          body: {
+            type,
+            tableId: dineIn ? tableId : null,
+            orderId: dineIn ? (openOrder?.id ?? null) : null,
+            newBill: dineIn && pickedBill === "new",
+            customerName: customerName || null,
+            customerPhone: customerPhone || null,
+            discount: discountPaise,
+            paymentMode,
+            items: cart.map((l) => ({ menuItemId: l.menuItemId, qty: l.qty, notes: l.notes || null })),
+          },
+        });
+      } catch (e) {
+        // Lost the connection: a takeaway is saved here instead of lost.
+        if (offlineCapable && !dineIn && isOffline(e)) {
+          setOnline(false);
+          return await saveOffline();
+        }
+        throw e;
+      }
+      const kitchen = setup!.hasKitchen !== false;
+      toast.success(
+        dineIn
+          ? kitchen
+            ? `Sent to the kitchen for table ${tableMark(order.tableNo, order.billLabel)}`
+            : `Added to table ${tableMark(order.tableNo, order.billLabel)}`
+          : kitchen
+            ? `Order #${order.orderNo} sent to the kitchen`
+            : `Bill #${order.orderNo} saved`,
+      );
       if (params.has("table")) setParams({}, { replace: true });
       closeTab(draft.id, false);
       void tables.reload();
@@ -314,6 +430,37 @@ export function PosPage() {
     }
   }
 
+  // Keyboard billing. Type anywhere to search, Enter asks how many, Ctrl+S (or Shift+S) saves and prints the bill.
+  const keys = useRef({ query: "", qtyAsked: false, hasCart: false, save: () => {} });
+  useEffect(() => {
+    // On a computer with a keyboard, typing starts a search straight away.
+    if (offlineCapable || window.matchMedia("(pointer: fine)").matches) searchRef.current?.focus();
+    function onKey(e: KeyboardEvent) {
+      if (document.querySelector('[role="dialog"], [role="alertdialog"]')) return;
+      const k = keys.current;
+      const target = e.target as HTMLElement;
+      const inOtherField = !!target.closest?.("input, textarea, select, [contenteditable]") && target !== searchRef.current;
+      const plain = !e.ctrlKey && !e.metaKey && !e.altKey;
+      // Shift+S saves too, but only when it can't be the first letter of a dish being searched for.
+      const shiftS = e.shiftKey && plain && e.key === "S" && !k.query && !k.qtyAsked && k.hasCart && !inOtherField;
+      if (((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === "s") || shiftS) {
+        e.preventDefault();
+        k.save();
+        return;
+      }
+      if (inOtherField || !plain || e.key.length !== 1 || e.target === searchRef.current) return;
+      e.preventDefault();
+      setQuery((q) => q + e.key);
+      setCursor(0);
+      searchRef.current?.focus();
+    }
+    window.addEventListener("keydown", onKey);
+    return () => window.removeEventListener("keydown", onKey);
+  }, []);
+  useEffect(() => {
+    if (picked && searchFocused) document.getElementById(`dish-${picked.id}`)?.scrollIntoView({ block: "nearest" });
+  }, [picked?.id, searchFocused]);
+
   if (menuItems.length === 0) {
     return (
       <EmptyState title="Your menu is empty" action={<Button asChild><a href="#/menu">Add menu items</a></Button>}>
@@ -325,11 +472,23 @@ export function PosPage() {
   const missing =
     cart.length === 0
       ? "Add items to start an order"
-      : dineIn && !tableId
+      : dineIn && offlineCapable && !online
+        ? "Tables need the internet: use Takeaway"
+        : dineIn && !tableId
         ? "Pick a table"
         : needsBill
           ? "Pick which bill"
           : null;
+  keys.current = {
+    query,
+    qtyAsked: qtyFor !== null,
+    hasCart: cart.length > 0,
+    save() {
+      if (busy) return;
+      if (missing) toast.info(missing);
+      else void placeOrder();
+    },
+  };
 
   return (
     <div className="-mx-4 -my-5 grid grid-cols-[minmax(0,1fr)] sm:-mx-6 lg:-mx-8 lg:-my-7 lg:h-svh lg:grid-cols-[minmax(0,1fr)_400px]">
@@ -368,7 +527,35 @@ export function PosPage() {
           <h1 className="text-2xl font-semibold sm:text-3xl">Billing</h1>
           <div className="relative w-full sm:ml-auto sm:w-72">
             <Search className="absolute left-2.5 top-1/2 size-4 -translate-y-1/2 text-muted-foreground" />
-            <Input className="pl-8" placeholder="Search dishes" value={query} onChange={(e) => setQuery(e.target.value)} />
+            <Input
+              ref={searchRef}
+              className="pl-8"
+              placeholder="Type a dish, Enter to add"
+              autoComplete="off"
+              value={query}
+              onChange={(e) => {
+                setQuery(e.target.value);
+                setCursor(0);
+              }}
+              onFocus={() => setSearchFocused(true)}
+              onBlur={() => setSearchFocused(false)}
+              onKeyDown={(e) => {
+                if (e.key === "Enter") {
+                  e.preventDefault();
+                  askQuantity(picked);
+                } else if (e.key === "ArrowDown" || e.key === "ArrowRight") {
+                  e.preventDefault();
+                  setCursor((c) => Math.min(c + 1, visible.length - 1));
+                } else if (e.key === "ArrowUp" || e.key === "ArrowLeft") {
+                  e.preventDefault();
+                  setCursor((c) => Math.max(c - 1, 0));
+                } else if (e.key === "Delete" || e.key === "Escape") {
+                  // Clears the search, ready for the next dish.
+                  setQuery("");
+                  setCursor(0);
+                }
+              }}
+            />
           </div>
         </div>
         <div className="mb-4 flex flex-wrap gap-1.5">
@@ -391,10 +578,13 @@ export function PosPage() {
             return (
               <div
                 key={m.id}
+                id={`dish-${m.id}`}
                 className={cn(
                   "relative flex min-h-28 flex-col justify-between rounded-lg border bg-card p-3 text-left transition",
                   qty > 0 && "border-ink shadow-md",
                   !m.isAvailable && "opacity-45",
+                  // The dish Enter will pick: the first match until the arrow keys move it.
+                  picked?.id === m.id && (searchFocused || qtyFor?.id === m.id) && "ring-2 ring-turmeric ring-offset-1",
                 )}
                 style={{ boxShadow: `inset 0 3px 0 ${categoryColor(m.categoryId)}` }}
               >
@@ -409,7 +599,30 @@ export function PosPage() {
                 </span>
                 <span className="mt-2 flex items-center justify-between gap-2">
                   <span className="tabular text-sm">{formatMoney(m.price)}</span>
-                  {!m.isAvailable ? (
+                  {qtyFor?.id === m.id ? (
+                    <span className="inline-flex items-center gap-1.5 font-sans">
+                      <input
+                        autoFocus
+                        aria-label={`How many ${m.name}`}
+                        inputMode="numeric"
+                        value={qtyFor.text}
+                        onFocus={(e) => e.target.select()}
+                        onChange={(e) => setQtyFor({ id: m.id, text: e.target.value.replace(/\D/g, "").slice(0, 2) })}
+                        onKeyDown={(e) => {
+                          if (e.key === "Enter") {
+                            e.preventDefault();
+                            confirmQuantity(m);
+                          } else if (e.key === "Escape") {
+                            e.preventDefault();
+                            setQtyFor(null);
+                            setTimeout(() => searchRef.current?.focus(), 0);
+                          }
+                        }}
+                        className="tabular w-12 rounded-md border-2 border-turmeric bg-white px-1 py-1 text-center text-base font-semibold outline-none"
+                      />
+                      <span className="text-xs text-muted-foreground">Enter</span>
+                    </span>
+                  ) : !m.isAvailable ? (
                     <span className="text-xs text-muted-foreground">Sold out</span>
                   ) : qty === 0 ? (
                     <button
