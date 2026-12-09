@@ -206,7 +206,10 @@ const printerInput = z
     name: z.string().trim().min(1),
     connection: z.enum(["usb", "network", "bluetooth"]),
     address: z.string().trim(),
-    paperWidth: z.union([z.literal(58), z.literal(80)]),
+    /** Millimetres. 58 and 80 are the usual rolls; anything from 40 to 120 is allowed. */
+    paperWidth: z.number().int().min(40, "Paper must be at least 40 mm wide").max(120, "Paper can be at most 120 mm wide"),
+    /** Bill length in millimetres. Null: as long as the bill needs. */
+    paperHeight: z.number().int().min(40, "A bill must be at least 40 mm long").max(1000, "A bill can be at most 1000 mm long").nullish(),
     purpose: z.enum(["kot", "bill"]),
     categoryIds: z.array(z.number().int()),
     isActive: z.boolean().optional(),

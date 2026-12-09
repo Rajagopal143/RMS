@@ -17,13 +17,14 @@ export interface PrintResult {
 }
 
 /** Sends one document to one printer through the desktop app, or the browser print dialog as a fallback. */
-export async function printDocument(printer: Pick<Printer, "connection" | "address" | "paperWidth"> | null, doc: PrintDocument): Promise<PrintResult> {
+export async function printDocument(printer: (Pick<Printer, "connection" | "address" | "paperWidth"> & { paperHeight?: number | null }) | null, doc: PrintDocument): Promise<PrintResult> {
   const paperWidth = printer?.paperWidth ?? 80;
-  const html = renderReceiptHtml(doc, paperWidth);
+  const paperHeight = printer?.paperHeight ?? null;
+  const html = renderReceiptHtml(doc, paperWidth, paperHeight);
   if (desktop && printer) {
     const result = await desktop.print({
-      printer: { connection: printer.connection, address: printer.address, paperWidth },
-      bytes: encodeEscPos(doc, paperWidth),
+      printer: { connection: printer.connection, address: printer.address, paperWidth, paperHeight },
+      bytes: encodeEscPos(doc, paperWidth, paperHeight),
       html,
     });
     return result.ok ? { label: doc.title, ok: true } : { label: doc.title, ok: false, error: result.error };

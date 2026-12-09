@@ -962,7 +962,7 @@ export const TOOLS: Tool[] = [
     name: "add_printer",
     description: "Adds a bill printer, or a kitchen (KOT) printer for some food categories.",
     parameters: params(
-      { name: str("Name"), purpose: oneOf(["bill", "kot"]), connection: oneOf(["usb", "network", "bluetooth"]), address: str("Printer name, IP address or port"), paperWidth: num("58 or 80"), categories: list(str("Category name"), "For kitchen printers") },
+      { name: str("Name"), purpose: oneOf(["bill", "kot"]), connection: oneOf(["usb", "network", "bluetooth"]), address: str("Printer name, IP address or port"), paperWidth: num("Paper width in mm: 58 or 80 usually, any from 40 to 120"), paperHeight: num("Bill length in mm; leave out for automatic"), categories: list(str("Category name"), "For kitchen printers") },
       ["name", "purpose", "connection", "address"],
     ),
     roles: MANAGERS,
@@ -974,10 +974,13 @@ export const TOOLS: Tool[] = [
       const connection = choice(a, "connection", ["usb", "network", "bluetooth"], "USB, network or Bluetooth?");
       const address = text(a, "address", "what is its address or printer name?");
       const cats = purpose === "kot" ? findCategories((await bootstrap()).categories, a.categories) : [];
-      const paperWidth = Number(a.paperWidth) === 58 ? 58 : 80;
+      const wanted = Number(a.paperWidth);
+      const paperWidth = Number.isFinite(wanted) && wanted >= 40 && wanted <= 120 ? Math.round(wanted) : 80;
+      const tall = Number(a.paperHeight);
+      const paperHeight = Number.isFinite(tall) && tall >= 40 && tall <= 1000 ? Math.round(tall) : null;
       return {
-        summary: `Add ${purpose === "kot" ? "kitchen" : "bill"} printer ${name} (${connection} ${address}, ${paperWidth} mm).`,
-        execute: () => api("/printers", { method: "POST", body: { name, purpose, connection, address, paperWidth, categoryIds: cats.map((c) => c.id) } }),
+        summary: `Add ${purpose === "kot" ? "kitchen" : "bill"} printer ${name} (${connection} ${address}, ${paperWidth} mm wide${paperHeight ? `, ${paperHeight} mm long` : ""}).`,
+        execute: () => api("/printers", { method: "POST", body: { name, purpose, connection, address, paperWidth, paperHeight, categoryIds: cats.map((c) => c.id) } }),
       };
     },
   },

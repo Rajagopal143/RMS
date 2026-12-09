@@ -25,7 +25,10 @@ interface Draft {
   name: string;
   connection: PrinterConnection;
   address: string;
-  paperWidth: 58 | 80;
+  /** Millimetres. */
+  paperWidth: number;
+  /** Null: as long as the bill needs. */
+  paperHeight: number | null;
   purpose: "kot" | "bill";
   categoryIds: number[];
   isActive: boolean;
@@ -67,12 +70,15 @@ export function PrintersPage() {
 
   async function save() {
     if (!draft) return;
+    if (!(draft.paperWidth >= 40 && draft.paperWidth <= 120)) return void toast.error("Bill width must be between 40 and 120 mm");
+    if (draft.paperHeight !== null && !(draft.paperHeight >= 40 && draft.paperHeight <= 1000)) return void toast.error("Bill height must be between 40 and 1000 mm, or empty for automatic");
     setBusy(true);
     const body = {
       name: draft.name,
       connection: draft.connection,
       address: draft.address,
       paperWidth: draft.paperWidth,
+      paperHeight: draft.paperHeight,
       purpose: draft.purpose,
       categoryIds: draft.purpose === "kot" ? draft.categoryIds : [],
       isActive: draft.isActive,
@@ -90,7 +96,7 @@ export function PrintersPage() {
     }
   }
 
-  async function test(p: Pick<Printer, "name" | "connection" | "address" | "paperWidth">) {
+  async function test(p: Pick<Printer, "name" | "connection" | "address" | "paperWidth" | "paperHeight">) {
     const result = await printDocument(p, testDocument(p.name));
     if (result.ok) toast.success(`Test page sent to ${p.name}`);
     else toast.error(result.error ?? "Print failed");
@@ -113,7 +119,7 @@ export function PrintersPage() {
         actions={
           <Button
             onClick={() =>
-              setDraft({ name: "", connection: "network", address: "", paperWidth: 80, purpose: printers.some((p) => p.purpose === "bill") ? "kot" : "bill", categoryIds: uncovered.map((c) => c.id), isActive: true })
+              setDraft({ name: "", connection: "network", address: "", paperWidth: 80, paperHeight: null, purpose: printers.some((p) => p.purpose === "bill") ? "kot" : "bill", categoryIds: uncovered.map((c) => c.id), isActive: true })
             }
           >
             <Plus /> Add printer
@@ -175,7 +181,7 @@ export function PrintersPage() {
                       )}
                     </p>
                     <p className="tabular mt-1 truncate text-xs text-muted-foreground">
-                      {conn.label} · {p.address || "system default"} · {p.paperWidth} mm
+                      {conn.label} · {p.address || "system default"} · {p.paperWidth} × {p.paperHeight ? `${p.paperHeight} mm` : "auto"}
                     </p>
                   </div>
                 </div>
@@ -223,15 +229,40 @@ export function PrintersPage() {
                 </div>
               </FormField>
 
-              <div className="grid grid-cols-2 gap-3">
+              <div>
                 <FormField label="Name" htmlFor="p-name">
                   <Input id="p-name" placeholder="e.g. Chinese kitchen" value={draft.name} onChange={(e) => setDraft({ ...draft, name: e.target.value })} />
                 </FormField>
-                <FormField label="Paper width" htmlFor="p-width">
-                  <NativeSelect id="p-width" className="w-full" value={draft.paperWidth} onChange={(e) => setDraft({ ...draft, paperWidth: Number(e.target.value) as 58 | 80 })}>
-                    <NativeSelectOption value={80}>80 mm (3 inch)</NativeSelectOption>
-                    <NativeSelectOption value={58}>58 mm (2 inch)</NativeSelectOption>
-                  </NativeSelect>
+              </div>
+
+              <div className="grid grid-cols-2 gap-3">
+                <FormField label="Bill width (mm)" htmlFor="p-width" hint="58 and 80 are the usual rolls.">
+                  <Input
+                    id="p-width"
+                    inputMode="numeric"
+                    placeholder="80"
+                    value={draft.paperWidth || ""}
+                    onChange={(e) => setDraft({ ...draft, paperWidth: Number(e.target.value.replace(/\D/g, "").slice(0, 3)) })}
+                  />
+                  <div className="mt-1.5 flex gap-1.5">
+                    {[58, 80].map((w) => (
+                      <button key={w} type="button" onClick={() => setDraft({ ...draft, paperWidth: w })} className={cn("rounded-md border px-2 py-0.5 text-xs", draft.paperWidth === w ? "border-ink bg-ink text-white" : "bg-card")}>
+                        {w} mm
+                      </button>
+                    ))}
+                  </div>
+                </FormField>
+                <FormField label="Bill height (mm)" htmlFor="p-height" hint="Empty: as long as the bill needs.">
+                  <Input
+                    id="p-height"
+                    inputMode="numeric"
+                    placeholder="Automatic"
+                    value={draft.paperHeight ?? ""}
+                    onChange={(e) => {
+                      const digits = e.target.value.replace(/\D/g, "").slice(0, 4);
+                      setDraft({ ...draft, paperHeight: digits ? Number(digits) : null });
+                    }}
+                  />
                 </FormField>
               </div>
 

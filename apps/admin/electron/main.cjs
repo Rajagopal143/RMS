@@ -12,12 +12,11 @@ const ICON = path.join(__dirname, app.isPackaged ? "../dist/icon-512.png" : "../
 
 function createWindow() {
   mainWindow = new BrowserWindow({
-    // The desktop app always shows the phone-size screens: the window can be tall but never wide.
-    width: 460,
-    height: 900,
-    minWidth: 360,
-    maxWidth: 520,
-    minHeight: 560,
+    // Opens filling the screen (see maximize below). These are the sizes it returns to when restored.
+    width: 1440,
+    height: 920,
+    minWidth: 900,
+    minHeight: 600,
     title: "RMS Admin",
     icon: ICON,
     backgroundColor: "#F3F4F1",
@@ -27,6 +26,7 @@ function createWindow() {
       sandbox: true,
     },
   });
+  mainWindow.maximize();
   if (app.isPackaged) mainWindow.loadFile(path.join(__dirname, "../dist/index.html"));
   else mainWindow.loadURL(DEV_URL);
 }
@@ -61,13 +61,24 @@ function printSerial(address, bytes) {
 }
 
 /** OS-installed printers (USB, or Bluetooth paired as a system printer) via the print driver. */
-async function printSystem(deviceName, html) {
+async function printSystem(deviceName, html, paper) {
   const win = new BrowserWindow({ show: false, webPreferences: { sandbox: true } });
   try {
     await win.loadURL(`data:text/html;charset=utf-8,${encodeURIComponent(html)}`);
+    // The page is as wide as the paper, and as long as set, or as long as the bill turned out (96 CSS pixels to an inch).
+    const widthMm = Number(paper?.paperWidth) || 80;
+    const contentPx = await win.webContents.executeJavaScript("document.documentElement.scrollHeight");
+    const heightMm = Number(paper?.paperHeight) || Math.max(Math.ceil((contentPx * 25.4) / 96) + 4, 30);
     await new Promise((resolve, reject) => {
       win.webContents.print(
-        { silent: true, deviceName: deviceName || undefined, printBackground: false, margins: { marginType: "none" } },
+        {
+          silent: true,
+          deviceName: deviceName || undefined,
+          printBackground: false,
+          margins: { marginType: "none" },
+          // Microns.
+          pageSize: { width: Math.round(widthMm * 1000), height: Math.round(heightMm * 1000) },
+        },
         (success, reason) => (success ? resolve() : reject(new Error(`Printer "${deviceName || "default"}" failed: ${reason}`))),
       );
     });
@@ -104,7 +115,7 @@ ipcMain.handle("printers:print", async (_event, job) => {
     } else if (printer.connection === "bluetooth" && isSerialPath(printer.address)) {
       await printSerial(printer.address, bytes);
     } else {
-      await printSystem(printer.address, html);
+      await printSystem(printer.address, html, printer);
     }
     return { ok: true };
   } catch (err) {

@@ -132,7 +132,10 @@ export const printers = pgTable("printers", {
   connection: printerConnectionEnum("connection").notNull(),
   /** usb: OS printer name · network: ip[:port] · bluetooth: serial port path or OS printer name */
   address: text("address").notNull(),
+  /** Paper width in millimetres: 58 and 80 are the usual rolls, but any size can be set. */
   paperWidth: integer("paper_width").notNull().default(80),
+  /** Bill length in millimetres. Null means as long as the bill needs (a roll). */
+  paperHeight: integer("paper_height"),
   purpose: printerPurposeEnum("purpose").notNull(),
   /** For KOT printers: the food categories whose items it prints. */
   categoryIds: integer("category_ids").array().notNull().default([]),

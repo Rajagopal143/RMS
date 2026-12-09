@@ -85,9 +85,13 @@ export function buildBill(order: Order, header: BillHeader): PrintDocument {
   return { title: `Bill #${order.orderNo}`, lines };
 }
 
+/** How many characters fit across a roll: 32 on 58 mm, 48 on 80 mm, and in proportion for any other width. */
 export function charsPerLine(paperWidth: number): number {
-  return paperWidth >= 80 ? 48 : 32;
+  return Math.max(20, Math.min(72, Math.floor(32 + ((paperWidth - 58) * 16) / 22)));
 }
+
+/** About how tall one printed line is on a thermal roll, in millimetres. */
+const LINE_MM = 3.75;
 
 function fitRow(left: string, right: string, width: number): string {
   const room = width - right.length - 1;
@@ -108,8 +112,13 @@ function ascii(text: string): number[] {
   });
 }
 
-export function encodeEscPos(doc: PrintDocument, paperWidth: number): Uint8Array {
+/**
+ * `paperHeight` (mm) is the length of the bill: a short bill is fed out to that length before the cut.
+ * Left out, the bill is only as long as its content.
+ */
+export function encodeEscPos(doc: PrintDocument, paperWidth: number, paperHeight?: number | null): Uint8Array {
   const width = charsPerLine(paperWidth);
+  let printed = 0;
   const out: number[] = [ESC, 0x40];
   const align = (a: "left" | "center" | "right" = "left") =>
     out.push(ESC, 0x61, a === "center" ? 1 : a === "right" ? 2 : 0);
@@ -124,6 +133,7 @@ export function encodeEscPos(doc: PrintDocument, paperWidth: number): Uint8Array
         bold(!!line.bold);
         size(!!line.large);
         writeLine(line.text);
+        printed += line.large ? 2 : 1;
         size(false);
         bold(false);
         align("left");
@@ -131,14 +141,26 @@ export function encodeEscPos(doc: PrintDocument, paperWidth: number): Uint8Array
       case "row":
         bold(!!line.bold);
         writeLine(fitRow(line.left, line.right, width));
+        printed += 1;
         bold(false);
         break;
       case "divider":
         writeLine("-".repeat(width));
+        printed += 1;
         break;
       case "feed":
         out.push(ESC, 0x64, line.lines ?? 1);
+        printed += line.lines ?? 1;
         break;
+    }
+  }
+  if (paperHeight) {
+    // Feed out the rest of the page (ESC d takes up to 255 lines at a time).
+    let rest = Math.floor(paperHeight / LINE_MM) - printed;
+    while (rest > 0) {
+      const n = Math.min(rest, 255);
+      out.push(ESC, 0x64, n);
+      rest -= n;
     }
   }
   out.push(GS, 0x56, 0x42, 0x00); // feed and partial cut
@@ -150,7 +172,7 @@ export function encodeEscPos(doc: PrintDocument, paperWidth: number): Uint8Array
 const escapeHtml = (s: string) =>
   s.replace(/[&<>"]/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;" })[c]!);
 
-export function renderReceiptHtml(doc: PrintDocument, paperWidth: number): string {
+export function renderReceiptHtml(doc: PrintDocument, paperWidth: number, paperHeight?: number | null): string {
   const body = doc.lines
     .map((line) => {
       switch (line.kind) {
@@ -166,8 +188,8 @@ export function renderReceiptHtml(doc: PrintDocument, paperWidth: number): strin
     })
     .join("");
   return `<!doctype html><html><head><meta charset="utf-8"><title>${escapeHtml(doc.title)}</title><style>
-@page { size: ${paperWidth}mm auto; margin: 0; }
-body { width: ${paperWidth - 6}mm; margin: 0 3mm; font: 12px/1.35 "JetBrains Mono", ui-monospace, Menlo, monospace; color: #000; }
+@page { size: ${paperWidth}mm ${paperHeight ? `${paperHeight}mm` : "auto"}; margin: 0; }
+body { width: ${paperWidth - 6}mm; margin: 0 3mm;${paperHeight ? ` min-height: ${paperHeight}mm;` : ""} font: 12px/1.35 "JetBrains Mono", ui-monospace, Menlo, monospace; color: #000; }
 .row { display: flex; justify-content: space-between; gap: 8px; }
 hr { border: 0; border-top: 1px dashed #000; margin: 4px 0; }
 </style></head><body>${body}</body></html>`;

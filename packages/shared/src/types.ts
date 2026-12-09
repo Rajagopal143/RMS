@@ -106,7 +106,10 @@ export interface Printer {
   name: string;
   connection: PrinterConnection;
   address: string;
-  paperWidth: 58 | 80;
+  /** Millimetres. 58 and 80 are the usual rolls, but any width can be set. */
+  paperWidth: number;
+  /** Bill length in millimetres; null means as long as the bill needs. */
+  paperHeight: number | null;
   purpose: PrinterPurpose;
   /** For KOT printers: the categories whose foods it prints. */
   categoryIds: number[];
