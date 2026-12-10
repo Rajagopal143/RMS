@@ -93,6 +93,25 @@ export const users = pgTable("users", {
   createdAt: createdAt(),
 });
 
+/**
+ * More shops an owner runs. Their own login belongs to one restaurant (users.restaurant_id); each row here lets
+ * them switch to another one with the same login. Added by the platform owner.
+ */
+export const ownerRestaurants = pgTable(
+  "owner_restaurants",
+  {
+    id: serial("id").primaryKey(),
+    userId: integer("user_id")
+      .notNull()
+      .references(() => users.id, { onDelete: "cascade" }),
+    restaurantId: integer("restaurant_id")
+      .notNull()
+      .references(() => restaurants.id, { onDelete: "cascade" }),
+    createdAt: createdAt(),
+  },
+  (t) => [uniqueIndex("owner_restaurants_user_restaurant_idx").on(t.userId, t.restaurantId)],
+);
+
 /** Food category. Doubles as the kitchen routing tag: cooks see only their categories' foods. */
 export const categories = pgTable("categories", {
   id: serial("id").primaryKey(),
@@ -118,9 +137,11 @@ export const menuItems = pgTable(
     price: integer("price").notNull(),
     isVeg: boolean("is_veg").notNull().default(true),
     isAvailable: boolean("is_available").notNull().default(true),
+    /** The dish's number in this restaurant (1, 2, 3…), given when it's added. Typed on the Billing page to find it. */
+    code: integer("code"),
     createdAt: createdAt(),
   },
-  (t) => [index("menu_items_restaurant_idx").on(t.restaurantId)],
+  (t) => [index("menu_items_restaurant_idx").on(t.restaurantId), uniqueIndex("menu_items_restaurant_code_idx").on(t.restaurantId, t.code)],
 );
 
 export const printers = pgTable("printers", {

@@ -40,7 +40,7 @@ setupRouter.get("/bootstrap", async (req, res) => {
     features: await enabledFeatures(rid),
     subscription: sub && { ...sub, planName: plan?.name ?? null, maxStaff: plan?.maxStaff ?? null },
     categories: await db.select().from(categories).where(eq(categories.restaurantId, rid)).orderBy(asc(categories.sortOrder), asc(categories.id)),
-    menuItems: await db.select().from(menuItems).where(eq(menuItems.restaurantId, rid)).orderBy(asc(menuItems.name)),
+    menuItems: await db.select().from(menuItems).where(eq(menuItems.restaurantId, rid)).orderBy(asc(menuItems.code), asc(menuItems.name)),
     printers: await db.select().from(printers).where(eq(printers.restaurantId, rid)).orderBy(asc(printers.id)),
     tables: await db
       .select()
@@ -168,25 +168,60 @@ setupRouter.post("/menu-items", managers, async (req, res) => {
   const rid = restaurantId(req);
   const body = parse(menuInput, req.body);
   await assertCategories([body.categoryId], rid);
-  const [row] = await db.insert(menuItems).values({ ...body, restaurantId: rid }).returning();
+  // Each dish gets the next number in the restaurant (1, 2, 3…), typed on the Billing page to find it.
+  const row = await db.transaction(async (tx) => {
+    await tx.execute(sql`select pg_advisory_xact_lock(${rid})`);
+    const [{ top } = { top: 0 }] = await tx
+      .select({ top: sql<number>`coalesce(max(${menuItems.code}), 0)::int` })
+      .from(menuItems)
+      .where(eq(menuItems.restaurantId, rid));
+    const [created] = await tx.insert(menuItems).values({ ...body, restaurantId: rid, code: top + 1 }).returning();
+    return created!;
+  });
   res.status(201).json(row);
 });
 
 /** Cashiers may toggle availability (item sold out); everything else needs a manager. */
 setupRouter.patch("/menu-items/:id", async (req, res) => {
   const rid = restaurantId(req);
-  const body = parse(menuInput.partial(), req.body);
-  const onlyAvailability = Object.keys(body).every((k) => k === "isAvailable");
+  const { code, ...body } = parse(
+    menuInput.partial().extend({ code: z.number().int().min(1, "Numbers start at 1").max(9999, "Use a number up to 9999").optional() }),
+    req.body,
+  );
+  const onlyAvailability = code === undefined && Object.keys(body).every((k) => k === "isAvailable");
   if (!onlyAvailability && !["owner", "manager"].includes(req.user!.role)) {
     throw new HttpError(403, "Only owners and managers can edit menu items");
   }
   await assertCategories(body.categoryId === undefined ? [] : [body.categoryId], rid);
-  const [row] = await db
-    .update(menuItems)
-    .set(body)
-    .where(and(eq(menuItems.id, idParam(req.params.id)), eq(menuItems.restaurantId, rid)))
-    .returning();
-  if (!row) throw notFound("Menu item");
+  const id = idParam(req.params.id);
+  const row = await db.transaction(async (tx) => {
+    await tx.execute(sql`select pg_advisory_xact_lock(${rid})`);
+    const [current] = await tx.select().from(menuItems).where(and(eq(menuItems.id, id), eq(menuItems.restaurantId, rid)));
+    if (!current) throw notFound("Menu item");
+    if (code !== undefined && code !== current.code) {
+      // A number another dish already has: the two dishes swap numbers.
+      const [other] = await tx.select().from(menuItems).where(and(eq(menuItems.restaurantId, rid), eq(menuItems.code, code)));
+      if (other) {
+        // Numbers are unique, so this dish lets go of its number before the other takes it.
+        await tx.update(menuItems).set({ code: null }).where(eq(menuItems.id, current.id));
+        let freed = current.code;
+        if (freed === null) {
+          const [{ top } = { top: 0 }] = await tx
+            .select({ top: sql<number>`coalesce(max(${menuItems.code}), 0)::int` })
+            .from(menuItems)
+            .where(eq(menuItems.restaurantId, rid));
+          freed = top + 1;
+        }
+        await tx.update(menuItems).set({ code: freed }).where(eq(menuItems.id, other.id));
+      }
+    }
+    const [updated] = await tx
+      .update(menuItems)
+      .set(code === undefined ? body : { ...body, code })
+      .where(eq(menuItems.id, current.id))
+      .returning();
+    return updated!;
+  });
   res.json(row);
 });
 

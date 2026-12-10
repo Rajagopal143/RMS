@@ -2,7 +2,7 @@ import { Router } from "express";
 import bcrypt from "bcryptjs";
 import { and, count, desc, eq, gt, gte, lt, sql } from "drizzle-orm";
 import { z } from "zod";
-import { db, plans, restaurantFeatures, restaurants, subscriptions, users, voicePricing, voiceSessions } from "@workspace/db";
+import { db, ownerRestaurants, plans, restaurantFeatures, restaurants, subscriptions, users, voicePricing, voiceSessions } from "@workspace/db";
 import { FEATURES, type FeatureKey } from "@workspace/shared/features";
 import { requireAuth, requireRole } from "../lib/auth.js";
 import { featureStates, resetFeature } from "../lib/features.js";
@@ -57,16 +57,20 @@ async function latestSubscriptions() {
 platformRouter.get("/restaurants", async (_req, res) => {
   const list = await db.select().from(restaurants).orderBy(desc(restaurants.createdAt));
   const owners = await db.select().from(users).where(eq(users.role, "owner"));
+  const links = await db.select().from(ownerRestaurants);
   const subs = await latestSubscriptions();
   res.json(
     list.map((r) => {
       const owner = owners.find((o) => o.restaurantId === r.id);
+      // Owners whose own login is another shop but who also run this one.
+      const linked = links.filter((l) => l.restaurantId === r.id).map((l) => owners.find((o) => o.id === l.userId)).filter((o) => !!o);
       const sub = subs.get(r.id) ?? null;
       const expired = sub && (sub.status !== "active" || sub.endsAt <= new Date());
       return {
         ...r,
-        ownerEmail: owner?.email ?? null,
-        ownerName: owner?.name ?? null,
+        ownerEmail: owner?.email ?? owner?.username ?? linked[0]?.email ?? linked[0]?.username ?? null,
+        ownerName: owner?.name ?? linked[0]?.name ?? null,
+        linkedOwners: linked.map((o) => ({ id: o.id, name: o.name, login: o.email ?? o.username })),
         subscription: sub && { ...sub, status: expired && sub.status === "active" ? "expired" : sub.status },
       };
     }),
@@ -84,30 +88,34 @@ platformRouter.post("/restaurants", async (req, res) => {
   const body = parse(
     restaurantInput.extend({
       planId: z.number().int(),
-      owner: z.object({
-        name: z.string().trim().min(1),
-        email: z.email().trim().toLowerCase(),
-        password: z.string().min(6, "Use at least 6 characters"),
-      }),
+      // A new owner login, or an owner who already runs another shop.
+      owner: z.union([
+        z.object({ userId: z.number().int() }),
+        z.object({
+          name: z.string().trim().min(1),
+          email: z.email().trim().toLowerCase(),
+          password: z.string().min(6, "Use at least 6 characters"),
+        }),
+      ]),
     }),
     req.body,
   );
   const [plan] = await db.select().from(plans).where(eq(plans.id, body.planId));
   if (!plan) throw notFound("Plan");
-  const passwordHash = await bcrypt.hash(body.owner.password, 10);
+  const owner = body.owner;
+  if ("userId" in owner) {
+    const [existing] = await db.select().from(users).where(and(eq(users.id, owner.userId), eq(users.role, "owner")));
+    if (!existing) throw notFound("Owner");
+  }
+  const passwordHash = "password" in owner ? await bcrypt.hash(owner.password, 10) : null;
 
   const restaurant = await db.transaction(async (tx) => {
     const [r] = await tx
       .insert(restaurants)
       .values({ name: body.name, phone: body.phone, address: body.address, gstin: body.gstin })
       .returning();
-    await tx.insert(users).values({
-      email: body.owner.email,
-      name: body.owner.name,
-      role: "owner",
-      restaurantId: r!.id,
-      passwordHash,
-    });
+    if ("userId" in owner) await tx.insert(ownerRestaurants).values({ userId: owner.userId, restaurantId: r!.id });
+    else await tx.insert(users).values({ email: owner.email, name: owner.name, role: "owner", restaurantId: r!.id, passwordHash: passwordHash! });
     const now = new Date();
     await tx.insert(subscriptions).values({
       restaurantId: r!.id,
@@ -126,6 +134,39 @@ platformRouter.patch("/restaurants/:id", async (req, res) => {
   const [r] = await db.update(restaurants).set(body).where(eq(restaurants.id, idParam(req.params.id))).returning();
   if (!r) throw notFound("Restaurant");
   res.json(r);
+});
+
+/** Every owner login, with the shop it belongs to, for picking an owner who runs more than one shop. */
+platformRouter.get("/owners", async (_req, res) => {
+  const owners = await db
+    .select({ id: users.id, name: users.name, email: users.email, username: users.username, restaurantId: users.restaurantId, restaurant: restaurants.name })
+    .from(users)
+    .leftJoin(restaurants, eq(restaurants.id, users.restaurantId))
+    .where(eq(users.role, "owner"))
+    .orderBy(users.name);
+  res.json(owners.map((o) => ({ id: o.id, name: o.name, login: o.email ?? o.username, restaurantId: o.restaurantId, restaurant: o.restaurant })));
+});
+
+/** Lets an owner of another shop run this one too, with the same login. */
+platformRouter.post("/restaurants/:id/owners", async (req, res) => {
+  const rid = idParam(req.params.id);
+  const { userId } = parse(z.object({ userId: z.number().int() }), req.body);
+  const [owner] = await db.select().from(users).where(and(eq(users.id, userId), eq(users.role, "owner")));
+  if (!owner) throw notFound("Owner");
+  const [restaurant] = await db.select().from(restaurants).where(eq(restaurants.id, rid));
+  if (!restaurant) throw notFound("Restaurant");
+  if (owner.restaurantId === rid) throw new HttpError(409, `${owner.name} already owns ${restaurant.name}`);
+  await db.insert(ownerRestaurants).values({ userId, restaurantId: rid }).onConflictDoNothing();
+  res.status(204).end();
+});
+
+platformRouter.delete("/restaurants/:id/owners/:userId", async (req, res) => {
+  const removed = await db
+    .delete(ownerRestaurants)
+    .where(and(eq(ownerRestaurants.restaurantId, idParam(req.params.id)), eq(ownerRestaurants.userId, idParam(req.params.userId))))
+    .returning({ id: ownerRestaurants.id });
+  if (removed.length === 0) throw notFound("Owner link");
+  res.status(204).end();
 });
 
 platformRouter.post("/restaurants/:id/owner-password", async (req, res) => {

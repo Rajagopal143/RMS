@@ -1,9 +1,9 @@
 import { Router } from "express";
 import { and, asc, desc, eq, gte, inArray, lt, max, ne, notInArray, sql } from "drizzle-orm";
 import { z } from "zod";
-import { categories, db, diningTables, expenses, menuItems, orderItems, orders, users } from "@workspace/db";
+import { categories, db, diningTables, expenses, menuItems, orderItems, orders, restaurants, users } from "@workspace/db";
 import { MAX_BILL_LABEL, tableMark } from "@workspace/shared/bills";
-import { requireRole, restaurantId } from "../lib/auth.js";
+import { ownerShopIds, requireRole, restaurantId } from "../lib/auth.js";
 import { publish, type RealtimeEvent } from "../lib/events.js";
 import { HttpError, idParam, notFound, parse } from "../lib/http.js";
 import { notifyStaff } from "../lib/push.js";
@@ -883,6 +883,40 @@ ordersRouter.post("/packing/orders/:id/complete", packingRoles, async (req, res)
 
 /** A date as YYYY-MM-DD in the server's (the restaurant's) time. */
 const localDay = (d: Date) => `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}-${String(d.getDate()).padStart(2, "0")}`;
+
+/** An owner's shops side by side for a date range (inclusive): orders, sales, spending (salaries paid included) and profit. */
+ordersRouter.get("/reports/shops", requireRole("owner"), async (req, res) => {
+  const q = parse(z.object({ from: z.string().regex(/^\d{4}-\d{2}-\d{2}$/), to: z.string().regex(/^\d{4}-\d{2}-\d{2}$/) }), req.query);
+  if (q.to < q.from) throw new HttpError(400, "The end date is before the start date");
+  const [me] = await db.select({ restaurantId: users.restaurantId }).from(users).where(eq(users.id, req.user!.id));
+  const ids = await ownerShopIds(req.user!.id, me?.restaurantId ?? null);
+  if (ids.length === 0) {
+    res.json({ shops: [] });
+    return;
+  }
+  const from = new Date(`${q.from}T00:00:00`);
+  const to = new Date(new Date(`${q.to}T00:00:00`).getTime() + 86_400_000);
+  const names = await db.select({ id: restaurants.id, name: restaurants.name }).from(restaurants).where(inArray(restaurants.id, ids));
+  const sales = await db
+    .select({ id: orders.restaurantId, orders: sql<number>`count(*)::int`, sales: sql<number>`coalesce(sum(${orders.total}), 0)::int` })
+    .from(orders)
+    .where(and(inArray(orders.restaurantId, ids), gte(orders.createdAt, from), lt(orders.createdAt, to), ne(orders.status, "cancelled")))
+    .groupBy(orders.restaurantId);
+  const spent = await db
+    .select({ id: expenses.restaurantId, expenses: sql<number>`coalesce(sum(${expenses.amount}), 0)::int` })
+    .from(expenses)
+    .where(and(inArray(expenses.restaurantId, ids), gte(expenses.spentOn, q.from), sql`${expenses.spentOn} <= ${q.to}`))
+    .groupBy(expenses.restaurantId);
+  res.json({
+    shops: ids.map((id) => {
+      const s = sales.find((x) => x.id === id);
+      const e = spent.find((x) => x.id === id);
+      const sold = s?.sales ?? 0;
+      const spending = e?.expenses ?? 0;
+      return { id, name: names.find((n) => n.id === id)?.name ?? `Shop ${id}`, orders: s?.orders ?? 0, sales: sold, expenses: spending, profit: sold - spending };
+    }),
+  });
+});
 
 /** For the charts: sales and spending day by day for the `days` ending on `date` (oldest first), and that day's sales by hour. */
 ordersRouter.get("/reports/trend", requireRole("owner", "manager"), async (req, res) => {

@@ -120,6 +120,20 @@
       "when": 1796823016789,
       "tag": "0016_printer_paper_height",
       "breakpoints": true
+    },
+    {
+      "idx": 17,
+      "version": "7",
+      "when": 1796890958049,
+      "tag": "0017_menu_item_numbers",
+      "breakpoints": true
+    },
+    {
+      "idx": 18,
+      "version": "7",
+      "when": 1796892232890,
+      "tag": "0018_owner_shops",
+      "breakpoints": true
     }
   ]
 }

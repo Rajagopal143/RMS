@@ -20,7 +20,28 @@ interface Stats {
   revenue: number;
 }
 
-const blank = { name: "", phone: "", address: "", gstin: "", planId: "", ownerName: "", ownerEmail: "", ownerPassword: "" };
+const blank = {
+  name: "",
+  phone: "",
+  address: "",
+  gstin: "",
+  planId: "",
+  /** A new owner login, or an owner who already runs another shop. */
+  ownerMode: "new" as "new" | "existing",
+  ownerId: "",
+  ownerName: "",
+  ownerEmail: "",
+  ownerPassword: "",
+};
+
+/** An owner login and the shop it belongs to. */
+interface OwnerOption {
+  id: number;
+  name: string;
+  login: string | null;
+  restaurantId: number | null;
+  restaurant: string | null;
+}
 
 function daysLeft(sub: Subscription | null) {
   if (!sub) return null;
@@ -31,6 +52,7 @@ export function RestaurantsPage() {
   const { data: list, error, reload } = useApi<RestaurantSummary[]>("/platform/restaurants");
   const { data: plans } = useApi<Plan[]>("/platform/plans");
   const { data: stats, reload: reloadStats } = useApi<Stats>("/platform/stats");
+  const { data: owners } = useApi<OwnerOption[]>("/platform/owners");
   const [creating, setCreating] = useState<typeof blank | null>(null);
   const [selected, setSelected] = useState<RestaurantSummary | null>(null);
   const [featuresFor, setFeaturesFor] = useState<RestaurantSummary | null>(null);
@@ -52,10 +74,17 @@ export function RestaurantsPage() {
           address: creating.address || null,
           gstin: creating.gstin || null,
           planId: Number(creating.planId),
-          owner: { name: creating.ownerName, email: creating.ownerEmail, password: creating.ownerPassword },
+          owner:
+            creating.ownerMode === "existing"
+              ? { userId: Number(creating.ownerId) }
+              : { name: creating.ownerName, email: creating.ownerEmail, password: creating.ownerPassword },
         },
       });
-      toast.success(`${creating.name} is set up. Share the owner login with them.`);
+      toast.success(
+        creating.ownerMode === "existing"
+          ? `${creating.name} is set up. The owner switches to it from the shop picker in their sidebar.`
+          : `${creating.name} is set up. Share the owner login with them.`,
+      );
       setCreating(null);
       await refresh();
     } catch (e) {
@@ -173,6 +202,36 @@ export function RestaurantsPage() {
                 </FormField>
               </div>
               <p className="border-t pt-3 text-xs font-semibold uppercase tracking-wider text-muted-foreground">Owner login</p>
+              <div className="grid grid-cols-2 gap-1 rounded-md bg-muted p-1 text-sm">
+                {(
+                  [
+                    ["new", "New owner login"],
+                    ["existing", "Owner of another shop"],
+                  ] as const
+                ).map(([mode, label]) => (
+                  <button
+                    key={mode}
+                    type="button"
+                    onClick={() => setCreating({ ...creating, ownerMode: mode })}
+                    className={cn("rounded px-2 py-1.5", creating.ownerMode === mode ? "bg-card font-semibold shadow-sm" : "text-muted-foreground")}
+                  >
+                    {label}
+                  </button>
+                ))}
+              </div>
+              {creating.ownerMode === "existing" ? (
+                <FormField label="Owner" htmlFor="c-owner" hint="They keep their login and switch between their shops from the sidebar.">
+                  <NativeSelect id="c-owner" className="w-full" value={creating.ownerId} onChange={(e) => setCreating({ ...creating, ownerId: e.target.value })}>
+                    <NativeSelectOption value="">Pick an owner</NativeSelectOption>
+                    {(owners ?? []).map((o) => (
+                      <NativeSelectOption key={o.id} value={o.id}>
+                        {o.name} · {o.login ?? "no login"} · {o.restaurant ?? "no shop"}
+                      </NativeSelectOption>
+                    ))}
+                  </NativeSelect>
+                </FormField>
+              ) : (
+              <>
               <div className="grid grid-cols-2 gap-3">
                 <FormField label="Owner name" htmlFor="c-oname">
                   <Input id="c-oname" value={creating.ownerName} onChange={(e) => setCreating({ ...creating, ownerName: e.target.value })} />
@@ -184,6 +243,8 @@ export function RestaurantsPage() {
               <FormField label="Temporary password" htmlFor="c-opass" hint="At least 6 characters. Share it with the owner.">
                 <Input id="c-opass" value={creating.ownerPassword} onChange={(e) => setCreating({ ...creating, ownerPassword: e.target.value })} />
               </FormField>
+              </>
+              )}
             </div>
           )}
           <DialogFooter>
@@ -192,7 +253,14 @@ export function RestaurantsPage() {
             </Button>
             <Button
               onClick={create}
-              disabled={busy || !creating?.name.trim() || !creating?.planId || !creating?.ownerEmail || (creating?.ownerPassword.length ?? 0) < 6 || !creating?.ownerName}
+              disabled={
+                busy ||
+                !creating?.name.trim() ||
+                !creating?.planId ||
+                (creating.ownerMode === "existing"
+                  ? !creating.ownerId
+                  : !creating.ownerEmail || creating.ownerPassword.length < 6 || !creating.ownerName)
+              }
             >
               Add restaurant
             </Button>
@@ -201,7 +269,9 @@ export function RestaurantsPage() {
       </Dialog>
 
       {featuresFor && <FeaturesDialog restaurant={featuresFor} onClose={() => setFeaturesFor(null)} />}
-      {selected && <ManageDialog restaurant={selected} plans={activePlans} onClose={() => setSelected(null)} onChanged={refresh} />}
+      {selected && (
+        <ManageDialog restaurant={list?.find((r) => r.id === selected.id) ?? selected} plans={activePlans} onClose={() => setSelected(null)} onChanged={refresh} />
+      )}
     </div>
   );
 }
@@ -243,6 +313,8 @@ function ManageDialog({
             Owner: {restaurant.ownerName} ({restaurant.ownerEmail})
           </DialogDescription>
         </DialogHeader>
+
+        <SharedOwners restaurant={restaurant} onChanged={onChanged} />
 
         <section className="grid gap-2">
           <h3 className="text-sm font-semibold">Renew or change plan</h3>
@@ -337,6 +409,68 @@ function ManageDialog({
         </section>
       </DialogContent>
     </Dialog>
+  );
+}
+
+/** Owners of other shops who also run this one, with the same login. */
+function SharedOwners({ restaurant, onChanged }: { restaurant: RestaurantSummary; onChanged: () => Promise<unknown> }) {
+  const { data: owners } = useApi<OwnerOption[]>("/platform/owners");
+  const [pick, setPick] = useState("");
+  const linked = restaurant.linkedOwners ?? [];
+  const candidates = (owners ?? []).filter((o) => o.restaurantId !== restaurant.id && !linked.some((l) => l.id === o.id));
+
+  async function change(action: () => Promise<unknown>, message: string) {
+    try {
+      await action();
+      toast.success(message);
+      setPick("");
+      await onChanged();
+    } catch (e) {
+      toast.error((e as Error).message);
+    }
+  }
+
+  return (
+    <section className="grid gap-2">
+      <h3 className="text-sm font-semibold">Also run by</h3>
+      {linked.length === 0 && <p className="text-sm text-muted-foreground">Only its own owner. Add the owner of another shop to let them switch here with their login.</p>}
+      {linked.map((o) => (
+        <div key={o.id} className="flex items-center gap-2 text-sm">
+          <span className="min-w-0 flex-1 truncate">
+            {o.name} <span className="text-muted-foreground">· {o.login}</span>
+          </span>
+          <Button
+            size="sm"
+            variant="ghost"
+            className="text-chili"
+            onClick={() =>
+              confirm(`Stop ${o.name} running ${restaurant.name}? Their own shop is unaffected.`) &&
+              change(() => api(`/platform/restaurants/${restaurant.id}/owners/${o.id}`, { method: "DELETE" }), `${o.name} no longer runs ${restaurant.name}`)
+            }
+          >
+            Remove
+          </Button>
+        </div>
+      ))}
+      <div className="flex gap-2">
+        <NativeSelect className="w-full" value={pick} onChange={(e) => setPick(e.target.value)} aria-label="Owner to add">
+          <NativeSelectOption value="">Add an owner of another shop…</NativeSelectOption>
+          {candidates.map((o) => (
+            <NativeSelectOption key={o.id} value={o.id}>
+              {o.name} · {o.login ?? "no login"} · {o.restaurant ?? "no shop"}
+            </NativeSelectOption>
+          ))}
+        </NativeSelect>
+        <Button
+          disabled={!pick}
+          onClick={() =>
+            change(() => api(`/platform/restaurants/${restaurant.id}/owners`, { method: "POST", body: { userId: Number(pick) } }), `Added. They can switch to ${restaurant.name} now.`)
+          }
+        >
+          Add
+        </Button>
+      </div>
+    </section>
   );
 }
 

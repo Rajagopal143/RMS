@@ -32,6 +32,8 @@ export interface SessionUser {
   /** For cooks: the food categories they cook. */
   categoryIds: number[];
   restaurant?: Restaurant | null;
+  /** Owners who run more than one shop: every shop they can switch to (empty otherwise). */
+  shops?: { id: number; name: string }[];
 }
 
 export interface Plan {
@@ -67,6 +69,8 @@ export interface Restaurant {
 export interface RestaurantSummary extends Restaurant {
   ownerEmail: string | null;
   ownerName: string | null;
+  /** Owners whose login is another shop but who also run this one. */
+  linkedOwners?: { id: number; name: string; login: string | null }[];
   subscription: Subscription | null;
 }
 
@@ -80,6 +84,8 @@ export interface Category {
 
 export interface MenuItem {
   id: number;
+  /** The dish's number in the restaurant, typed on the Billing page to find it. */
+  code: number | null;
   name: string;
   price: number;
   isVeg: boolean;

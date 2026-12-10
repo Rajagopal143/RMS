@@ -1,6 +1,6 @@
 import { useEffect, useMemo, useRef, useState } from "react";
 import { useSearchParams } from "react-router";
-import { Minus, Pencil, Plus, Printer, ReceiptText, Search, StickyNote, X } from "lucide-react";
+import { ArrowLeft, Minus, Pencil, Plus, Printer, ReceiptText, Search, StickyNote, X } from "lucide-react";
 import { EditBillButton } from "../components/edit-bill";
 import { toast } from "sonner";
 import { Button } from "@workspace/ui/components/button";
@@ -98,6 +98,8 @@ export function PosPage() {
   const [cursor, setCursor] = useState(0);
   const [qtyFor, setQtyFor] = useState<{ id: number; text: string } | null>(null);
   const [searchFocused, setSearchFocused] = useState(false);
+  /** Phones: the order slides in from the right over the menu, full width. */
+  const [cartOpen, setCartOpen] = useState(false);
   const searchRef = useRef<HTMLInputElement>(null);
   const online = useOnline();
   const { user } = useSession();
@@ -155,10 +157,21 @@ export function PosPage() {
   const categoryColor = (id: number | null) => categories.find((c) => c.id === id)?.color ?? "#9aa0a6";
 
   const needle = query.trim().toLowerCase();
-  // Names that start with what was typed come first, so the first dish is the one most likely meant.
+  const byNumber = /^\d+$/.test(needle);
+  /** How well a dish matches what was typed (lower is better, -1 is no match): its number first, then its name. */
+  const rank = (m: MenuItem) => {
+    const code = m.code == null ? "" : String(m.code);
+    const name = m.name.toLowerCase();
+    if (byNumber && code === needle) return 0;
+    if (byNumber && code.startsWith(needle)) return 1;
+    if (name.startsWith(needle)) return 2;
+    if (name.includes(needle)) return 3;
+    return -1;
+  };
+  // A search looks through every category; the best match comes first, so Enter picks the dish most likely meant.
   const visible = menuItems
-    .filter((m) => (categoryId === "all" || m.categoryId === categoryId) && (!needle || m.name.toLowerCase().includes(needle)))
-    .sort((a, b) => (needle ? Number(!a.name.toLowerCase().startsWith(needle)) - Number(!b.name.toLowerCase().startsWith(needle)) : 0));
+    .filter((m) => (needle ? rank(m) >= 0 : categoryId === "all" || m.categoryId === categoryId))
+    .sort((a, b) => (needle ? rank(a) - rank(b) : 0));
   const picked = visible[Math.min(cursor, Math.max(visible.length - 1, 0))];
 
   const lines = cart.map((l) => ({ ...l, item: byId.get(l.menuItemId)! })).filter((l) => l.item);
@@ -366,6 +379,7 @@ export function PosPage() {
     });
     toast.success(`Bill ${number} saved on this computer`, { description: "It will be sent when the internet is back." });
     closeTab(draft.id, false);
+    setCartOpen(false);
     const results = await printOrder(order, setup!, { kot: false, bill: printBill });
     for (const r of results.filter((r) => !r.ok)) toast.error(`${r.label}: ${r.error}`);
   }
@@ -410,6 +424,8 @@ export function PosPage() {
       );
       if (params.has("table")) setParams({}, { replace: true });
       closeTab(draft.id, false);
+      setCartOpen(false);
+    setCartOpen(false);
       void tables.reload();
       if (order.noCookCategories.length) {
         toast.warning(`No cook is assigned to ${order.noCookCategories.join(", ")}`, {
@@ -485,6 +501,13 @@ export function PosPage() {
     hasCart: cart.length > 0,
     save() {
       if (busy) return;
+      // A quantity still being typed in the cart counts: finish it first, then save.
+      const typing = document.activeElement;
+      if (typing instanceof HTMLInputElement && typing !== searchRef.current && typing.dataset.qty) {
+        typing.blur();
+        setTimeout(() => keys.current.save(), 30);
+        return;
+      }
       if (missing) toast.info(missing);
       else void placeOrder();
     },
@@ -530,7 +553,7 @@ export function PosPage() {
             <Input
               ref={searchRef}
               className="pl-8"
-              placeholder="Type a dish, Enter to add"
+              placeholder="Dish name or number, Enter to add"
               autoComplete="off"
               value={query}
               onChange={(e) => {
@@ -596,6 +619,7 @@ export function PosPage() {
                     <span className={cn("m-[2px] block size-1 rounded-full", m.isVeg ? "bg-basil" : "bg-chili")} />
                   </span>
                   {m.name}
+                  {m.code != null && <span className="tabular ml-auto shrink-0 rounded bg-muted px-1.5 text-[11px] font-semibold text-muted-foreground">{m.code}</span>}
                 </span>
                 <span className="mt-2 flex items-center justify-between gap-2">
                   <span className="tabular text-sm">{formatMoney(m.price)}</span>
@@ -652,10 +676,10 @@ export function PosPage() {
         </div>
       </section>
 
-      {/* Phones: the order ticket sits below the menu, so offer a jump to it. */}
-      {cart.length > 0 && (
+      {/* Phones: the order opens over the menu, sliding in from the right. */}
+      {cart.length > 0 && !cartOpen && (
         <button
-          onClick={() => document.getElementById("order-ticket")?.scrollIntoView({ behavior: "smooth" })}
+          onClick={() => setCartOpen(true)}
           className="fixed bottom-[max(1rem,env(safe-area-inset-bottom))] left-1/2 z-20 -translate-x-1/2 rounded-full bg-ink px-5 py-3 text-sm font-semibold text-white shadow-lg lg:hidden"
         >
           View order · {cart.reduce((n, l) => n + l.qty, 0)} items · {formatMoney(total)}
@@ -663,8 +687,25 @@ export function PosPage() {
       )}
 
       {/* Order ticket */}
-      <aside id="order-ticket" className="flex min-h-0 flex-col border-t bg-card px-3 pb-3 pt-2 lg:border-l lg:border-t-0">
-        <div className="flex min-h-[420px] flex-1 flex-col lg:min-h-0">
+      <aside
+        id="order-ticket"
+        aria-hidden={cartOpen ? undefined : true}
+        className={cn(
+          "flex min-h-0 flex-col bg-card px-3 pb-3 pt-2 lg:border-l",
+          // Phones: a full-screen panel off to the right until View order brings it in. Computers: always beside the menu.
+          "fixed inset-0 z-40 overflow-y-auto transition-[transform,visibility] duration-300 ease-out lg:visible lg:static lg:z-auto lg:translate-x-0 lg:overflow-visible lg:transition-none",
+          cartOpen ? "visible translate-x-0" : "invisible translate-x-full",
+        )}
+      >
+        <div className="mb-2 flex items-center gap-2 border-b pb-2 lg:hidden">
+          <button onClick={() => setCartOpen(false)} className="inline-flex items-center gap-1.5 rounded-md px-2 py-1.5 text-sm font-semibold hover:bg-muted" aria-label="Back to the menu">
+            <ArrowLeft className="size-4" /> Menu
+          </button>
+          <span className="ml-auto text-sm text-muted-foreground">
+            {cart.reduce((n, l) => n + l.qty, 0)} items · {formatMoney(total)}
+          </span>
+        </div>
+        <div className="flex flex-1 flex-col lg:min-h-0">
           <div className="grid grid-cols-2 gap-1 rounded-md bg-muted p-1 font-sans">
             {ORDER_TYPES.map((t) => (
               <button
@@ -783,7 +824,7 @@ export function PosPage() {
                   <button className="rounded p-1 hover:bg-muted" onClick={() => change(i, { qty: l.qty - 1 })} aria-label="Less">
                     <Minus className="size-3.5" />
                   </button>
-                  <span className="w-5 text-center">{l.qty}</span>
+                  <QtyBox value={l.qty} label={l.item.name} onCommit={(n) => change(i, { qty: n })} />
                   <button className="rounded p-1 hover:bg-muted" onClick={() => change(i, { qty: l.qty + 1 })} aria-label="More">
                     <Plus className="size-3.5" />
                   </button>
@@ -932,5 +973,35 @@ export function PosPage() {
         )}
       </aside>
     </div>
+  );
+}
+
+/** The cart's quantity, typed straight in. Enter or leaving the box applies it; 0 takes the dish off the bill. */
+function QtyBox({ value, label, onCommit }: { value: number; label: string; onCommit: (qty: number) => void }) {
+  const [text, setText] = useState(String(value));
+  useEffect(() => setText(String(value)), [value]);
+  function commit() {
+    const n = parseInt(text, 10);
+    if (Number.isNaN(n)) setText(String(value));
+    else if (n !== value) onCommit(Math.min(n, 99));
+  }
+  return (
+    <input
+      data-qty="1"
+      inputMode="numeric"
+      aria-label={`How many ${label}`}
+      value={text}
+      onFocus={(e) => e.target.select()}
+      onChange={(e) => setText(e.target.value.replace(/\D/g, "").slice(0, 2))}
+      onBlur={commit}
+      onKeyDown={(e) => {
+        if (e.key === "Enter") e.currentTarget.blur();
+        else if (e.key === "Escape") {
+          setText(String(value));
+          e.currentTarget.blur();
+        }
+      }}
+      className="tabular h-7 w-10 rounded-md border bg-white text-center text-sm font-semibold outline-none focus:border-turmeric focus:ring-2 focus:ring-turmeric/30"
+    />
   );
 }

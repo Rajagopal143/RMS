@@ -4,6 +4,7 @@ import { BootstrapProvider, SessionProvider, useSession } from "./lib/session";
 import { AppShell } from "./components/app-shell";
 import { LoginPage } from "./pages/login";
 import { PosPage } from "./pages/pos";
+import { ShopsPage } from "./pages/shops";
 import { OrdersPage } from "./pages/orders";
 import { DashboardPage } from "./pages/dashboard";
 import { MenuPage } from "./pages/menu";
@@ -67,6 +68,7 @@ function Routed() {
           </Route>
           <Route element={<Guard roles={["owner"]} />}>
             <Route path="/settings" element={<SettingsPage />} />
+            <Route path="/shops" element={<ShopsPage />} />
           </Route>
         </Route>
       </Route>

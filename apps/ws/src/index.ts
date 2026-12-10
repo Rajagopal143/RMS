@@ -52,8 +52,11 @@ const wss = new WebSocketServer({ server });
 wss.on("connection", async (socket, req) => {
   const token = new URL(req.url ?? "/", "http://localhost").searchParams.get("token");
   let userId: number;
+  let shop: number | null = null;
   try {
-    userId = Number((jwt.verify(token ?? "", JWT_SECRET) as jwt.JwtPayload).sub);
+    const payload = jwt.verify(token ?? "", JWT_SECRET) as jwt.JwtPayload;
+    userId = Number(payload.sub);
+    shop = typeof payload.shop === "number" ? payload.shop : null;
   } catch {
     socket.close(4001, "Invalid or expired session");
     return;
@@ -67,11 +70,18 @@ wss.on("connection", async (socket, req) => {
     return;
   }
 
+  // An owner working in another of their shops hears that shop (if it's still theirs), as the API does.
+  let restaurantId = user.restaurant_id;
+  if (shop && shop !== restaurantId && user.role === "owner") {
+    const [link] = await sql<{ id: number }[]>`select id from owner_restaurants where user_id = ${userId} and restaurant_id = ${shop}`;
+    if (link) restaurantId = shop;
+  }
+
   const client: Client = {
     socket,
     userId,
     role: user.role,
-    restaurantId: user.restaurant_id,
+    restaurantId,
     categoryIds: user.category_ids,
     alive: true,
   };

@@ -1,7 +1,7 @@
 import type { RequestHandler } from "express";
 import jwt from "jsonwebtoken";
 import { and, desc, eq, gt } from "drizzle-orm";
-import { db, restaurants, subscriptions, users } from "@workspace/db";
+import { db, ownerRestaurants, restaurants, subscriptions, users } from "@workspace/db";
 import { HttpError } from "./http.js";
 
 export type Role = (typeof users.$inferSelect)["role"];
@@ -29,8 +29,19 @@ if (process.env.NODE_ENV === "production" && !process.env.JWT_SECRET) {
 export const JWT_SECRET = process.env.JWT_SECRET ?? "dev-secret-change-me";
 if (!process.env.JWT_SECRET) console.warn("JWT_SECRET not set; using the insecure dev default");
 
-export function signToken(userId: number): string {
-  return jwt.sign({ sub: String(userId) }, JWT_SECRET, { expiresIn: "7d" });
+/** `shop` is the restaurant an owner with several shops is working in; left out, it's their own. */
+export function signToken(userId: number, shop?: number | null): string {
+  return jwt.sign(shop ? { sub: String(userId), shop } : { sub: String(userId) }, JWT_SECRET, { expiresIn: "7d" });
+}
+
+/** Every shop an owner can open: their own, then the ones linked to them, in the order they were added. */
+export async function ownerShopIds(userId: number, own: number | null): Promise<number[]> {
+  const linked = await db
+    .select({ id: ownerRestaurants.restaurantId })
+    .from(ownerRestaurants)
+    .where(eq(ownerRestaurants.userId, userId))
+    .orderBy(ownerRestaurants.id);
+  return [...new Set([...(own ? [own] : []), ...linked.map((l) => l.id)])];
 }
 
 /** Current subscription for a restaurant, if it is active and not past its end date. */
@@ -65,14 +76,26 @@ export const requireAuth: RequestHandler = async (req, _res, next) => {
   const token = header.startsWith("Bearer ") ? header.slice(7) : null;
   if (!token) throw new HttpError(401, "Sign in to continue");
   let userId: number;
+  let shop: number | null = null;
   try {
-    userId = Number((jwt.verify(token, JWT_SECRET) as jwt.JwtPayload).sub);
+    const payload = jwt.verify(token, JWT_SECRET) as jwt.JwtPayload;
+    userId = Number(payload.sub);
+    shop = typeof payload.shop === "number" ? payload.shop : null;
   } catch {
     throw new HttpError(401, "Your session has expired. Sign in again.");
   }
   const [user] = await db.select().from(users).where(eq(users.id, userId));
   if (!user?.isActive) throw new HttpError(401, "Your account is disabled");
-  req.user = { id: user.id, role: user.role, restaurantId: user.restaurantId, categoryIds: user.categoryIds };
+  let restaurantId = user.restaurantId;
+  // An owner working in another of their shops; if that shop was taken away, they're back in their own.
+  if (shop && shop !== user.restaurantId && user.role === "owner") {
+    const [link] = await db
+      .select({ id: ownerRestaurants.id })
+      .from(ownerRestaurants)
+      .where(and(eq(ownerRestaurants.userId, user.id), eq(ownerRestaurants.restaurantId, shop)));
+    if (link) restaurantId = shop;
+  }
+  req.user = { id: user.id, role: user.role, restaurantId, categoryIds: user.categoryIds };
   next();
 };
 

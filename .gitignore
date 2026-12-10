@@ -45,3 +45,6 @@ npm-debug.log*
 # Local editor rules
 .cursorrules/
 release
+
+# Mobile build tools (downloaded by deploy/setup-mobile-tools.sh)
+.toolchain/

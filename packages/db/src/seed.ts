@@ -2,7 +2,7 @@
  * Idempotent seed: platform admin + default plans, and (with SEED_DEMO=true) a demo restaurant.
  */
 import bcrypt from "bcryptjs";
-import { eq } from "drizzle-orm";
+import { eq, sql } from "drizzle-orm";
 import { client, db } from "./index.js";
 import {
   categories,
@@ -86,6 +86,11 @@ async function seedDemo() {
     { restaurantId: rid, categoryId: bev!.id, name: "Fresh Lime Soda", price: 9000 },
     { restaurantId: rid, categoryId: bev!.id, name: "Masala Chaas", price: 7000 },
   ]);
+
+  // Dish numbers, as the API gives them: 1, 2, 3… in the order they were added.
+  await db.execute(
+    sql`update menu_items m set code = n.k from (select id, row_number() over (order by id) as k from menu_items where restaurant_id = ${rid}) n where m.id = n.id`,
+  );
 
   const pw = await hash("demo123");
   await db.insert(users).values([

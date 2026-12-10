@@ -77,15 +77,32 @@ function endpoints(): { api: string; ws: string } {
 export const apiBase = () => endpoints().api;
 export const wsUrl = () => endpoints().ws;
 
+/**
+ * The Android app signs people in itself, then opens these screens with the sign-in in the address's # part
+ * (`#rms-token=…`). It's taken here, before anything else reads it, and removed from the address at once.
+ */
+function takeAppToken() {
+  if (typeof location === "undefined") return;
+  const found = location.hash.match(/rms-token=([^&]+)/);
+  if (!found) return;
+  safeSet(TOKEN_KEY, decodeURIComponent(found[1]!));
+  history.replaceState(null, "", location.pathname + location.search);
+}
+takeAppToken();
+
 let token: string | null = safeGet(TOKEN_KEY);
 
 export function getToken() {
   return token;
 }
 
+/** Present only inside the Android app, which listens for people signing out. */
+type AppBridge = { postMessage(message: string): void };
+
 export function setToken(next: string | null) {
   token = next;
   safeSet(TOKEN_KEY, next);
+  if (next === null && typeof window !== "undefined") (window as unknown as { RMSApp?: AppBridge }).RMSApp?.postMessage("logout");
 }
 
 export class ApiError extends Error {

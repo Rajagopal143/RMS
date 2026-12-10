@@ -15,6 +15,7 @@ import {
   Printer,
   ReceiptText,
   Settings,
+  Store,
   UsersRound,
   UtensilsCrossed,
   Wallet,
@@ -22,7 +23,8 @@ import {
 import type { LucideIcon } from "lucide-react";
 import { Sheet, SheetContent, SheetDescription, SheetTitle } from "@workspace/ui/components/sheet";
 import { cn } from "@workspace/ui/lib/utils";
-import { featureInfo, ROLE_LABEL, type FeatureKey, type Role, type SessionUser } from "@workspace/shared";
+import { api, featureInfo, ROLE_LABEL, setToken, type FeatureKey, type Role, type SessionUser } from "@workspace/shared";
+import { toast } from "sonner";
 import { useBootstrap, useOptionalBootstrap, useSession } from "../lib/session";
 import { desktop } from "../lib/desktop";
 import { EmptyState, ErrorNote } from "./bits";
@@ -38,6 +40,8 @@ interface NavItem {
   roles: Role[];
   /** Hidden when the platform owner switches this feature off. */
   feature?: FeatureKey;
+  /** Only for owners who run more than one shop. */
+  multiShop?: boolean;
 }
 
 const NAV: { heading: string; items: NavItem[] }[] = [
@@ -58,6 +62,7 @@ const NAV: { heading: string; items: NavItem[] }[] = [
       { to: "/expenses", label: "Expenses", icon: Wallet, roles: ["owner", "manager", "cashier"], feature: "expenses" },
       { to: "/payroll", label: "Attendance & salaries", icon: CalendarCheck, roles: ["owner", "manager", "cashier"], feature: "payroll" },
       { to: "/dashboard", label: "Sales report", icon: BarChart3, roles: ["owner", "manager"], feature: "reports" },
+      { to: "/shops", label: "All shops", icon: Store, roles: ["owner"], multiShop: true },
     ],
   },
   {
@@ -88,7 +93,9 @@ function Nav({ user, collapsed, onLogout }: { user: SessionUser; collapsed: bool
     <>
       <nav className="flex-1 space-y-5 overflow-y-auto px-3 py-2">
         {NAV.map((group) => {
-          const items = group.items.filter((i) => i.roles.includes(user.role) && !(i.feature && features?.[i.feature] === false));
+          const items = group.items.filter(
+            (i) => i.roles.includes(user.role) && !(i.feature && features?.[i.feature] === false) && !(i.multiShop && (user.shops?.length ?? 0) < 2),
+          );
           if (items.length === 0) return null;
           return (
             <div key={group.heading}>
@@ -140,14 +147,44 @@ function Nav({ user, collapsed, onLogout }: { user: SessionUser; collapsed: bool
   );
 }
 
+/** An owner with several shops moves to another one. The page reloads so everything shows the new shop. */
+export async function switchShop(restaurantId: number) {
+  try {
+    const res = await api<{ token: string }>("/auth/switch", { method: "POST", body: { restaurantId } });
+    setToken(res.token);
+    window.location.hash = "#/";
+    window.location.reload();
+  } catch (e) {
+    toast.error((e as Error).message);
+  }
+}
+
 function Brand({ user, collapsed }: { user: SessionUser; collapsed?: boolean }) {
+  const shops = user.shops ?? [];
   return (
     <div className="min-w-0">
       <p className="font-display text-xl font-bold text-white">
         {collapsed ? "R" : "RMS"}
         <span className="text-turmeric">.</span>
       </p>
-      {!collapsed && <p className="mt-0.5 truncate text-xs text-sidebar-foreground">{user.restaurant?.name ?? "Platform console"}</p>}
+      {!collapsed &&
+        (shops.length > 1 ? (
+          // The owner's shops: picking one switches everything to it.
+          <select
+            aria-label="Shop"
+            value={user.restaurantId ?? ""}
+            onChange={(e) => void switchShop(Number(e.target.value))}
+            className="mt-1 w-full max-w-full truncate rounded-md border border-white/15 bg-white/5 px-1.5 py-1 text-xs text-white outline-none focus:border-turmeric"
+          >
+            {shops.map((s) => (
+              <option key={s.id} value={s.id} className="text-ink">
+                {s.name}
+              </option>
+            ))}
+          </select>
+        ) : (
+          <p className="mt-0.5 truncate text-xs text-sidebar-foreground">{user.restaurant?.name ?? "Platform console"}</p>
+        ))}
     </div>
   );
 }

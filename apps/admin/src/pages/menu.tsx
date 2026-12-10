@@ -14,6 +14,10 @@ import { ColorDot, EmptyState, FormField, PageHeader } from "../components/bits"
 
 interface Draft {
   id?: number;
+  /** The dish's number, as typed. New dishes get the next one by themselves. */
+  code: string;
+  /** Its number when the dialog opened, to tell whether it changed. */
+  savedCode: number | null;
   name: string;
   price: string;
   isVeg: boolean;
@@ -41,6 +45,8 @@ export function MenuPage() {
   function edit(m: MenuItem) {
     setDraft({
       id: m.id,
+      code: m.code == null ? "" : String(m.code),
+      savedCode: m.code,
       name: m.name,
       price: toRupees(m.price),
       isVeg: m.isVeg,
@@ -51,8 +57,12 @@ export function MenuPage() {
 
   async function save() {
     if (!draft) return;
+    const newCode = draft.code ? Number(draft.code) : null;
+    if (draft.id && draft.code && !(newCode! >= 1)) return void toast.error("Numbers start at 1");
     setBusy(true);
     const body = {
+      // Only sent when it changed: another dish with that number swaps with this one.
+      ...(draft.id && newCode !== null && newCode !== draft.savedCode ? { code: newCode } : {}),
       name: draft.name,
       price: toPaise(draft.price),
       isVeg: draft.isVeg,
@@ -121,7 +131,7 @@ export function MenuPage() {
         title="Menu"
         description="Your foods and prices. Each food's category decides which cooks see it on their kitchen screen."
         actions={
-          <Button onClick={() => setDraft({ name: "", price: "", isVeg: true, isAvailable: true, categoryId: filter === "all" ? (categories[0]?.id ?? null) : filter })}>
+          <Button onClick={() => setDraft({ code: "", savedCode: null, name: "", price: "", isVeg: true, isAvailable: true, categoryId: filter === "all" ? (categories[0]?.id ?? null) : filter })}>
             <Plus /> Add food
           </Button>
         }
@@ -197,6 +207,7 @@ export function MenuPage() {
             <Table>
               <TableHeader>
                 <TableRow>
+                  <TableHead className="w-14">No.</TableHead>
                   <TableHead>Food</TableHead>
                   <TableHead>Category</TableHead>
                   <TableHead className="text-right">Price</TableHead>
@@ -209,6 +220,7 @@ export function MenuPage() {
                   const category = categoryOf(m.categoryId);
                   return (
                     <TableRow key={m.id}>
+                      <TableCell className="tabular font-semibold text-muted-foreground">{m.code ?? "–"}</TableCell>
                       <TableCell className="font-medium">
                         <span className={cn("mr-2 inline-block size-2 rounded-full", m.isVeg ? "bg-basil" : "bg-chili")} title={m.isVeg ? "Veg" : "Non-veg"} />
                         {m.name}
@@ -250,6 +262,27 @@ export function MenuPage() {
           </DialogHeader>
           {draft && (
             <div className="grid gap-4">
+              {draft.id && (
+                <FormField
+                  label="Number"
+                  htmlFor="m-code"
+                  hint={(() => {
+                    const wanted = Number(draft.code);
+                    const holder = wanted && wanted !== draft.savedCode ? menuItems.find((m) => m.code === wanted && m.id !== draft.id) : undefined;
+                    return holder
+                      ? `${holder.name} has number ${wanted}. Saving swaps them: ${holder.name} becomes number ${draft.savedCode ?? "next free"}.`
+                      : "Typed on the Billing page to find this dish. A number another dish has makes the two swap.";
+                  })()}
+                >
+                  <Input
+                    id="m-code"
+                    inputMode="numeric"
+                    className="tabular w-28"
+                    value={draft.code}
+                    onChange={(e) => setDraft({ ...draft, code: e.target.value.replace(/\D/g, "").slice(0, 4) })}
+                  />
+                </FormField>
+              )}
               <FormField label="Name" htmlFor="m-name">
                 <Input id="m-name" autoFocus value={draft.name} onChange={(e) => setDraft({ ...draft, name: e.target.value })} />
               </FormField>

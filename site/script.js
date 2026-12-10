@@ -22,6 +22,13 @@ const DOWNLOADS = [
     icon: '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M5 5.5A1.5 1.5 0 0 1 6.5 4h11A1.5 1.5 0 0 1 19 5.5V15H5zM3 16.5h18v.7A1.8 1.8 0 0 1 19.2 19H4.8A1.8 1.8 0 0 1 3 17.2z"/></svg>',
   },
   {
+    id: "android",
+    name: "Android phone",
+    meta: "Staff and owners in one app. Your phone may ask to allow installs from your browser: that's expected.",
+    files: [{ label: "Download .apk", file: "downloads/RMS.apk" }],
+    icon: '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M7 2h10a2 2 0 0 1 2 2v16a2 2 0 0 1-2 2H7a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2zm5 17.2a1.1 1.1 0 1 0 0 2.2 1.1 1.1 0 0 0 0-2.2zM7.5 5v11.5h9V5z"/></svg>',
+  },
+  {
     id: "linux",
     name: "Linux",
     meta: "64-bit. AppImage runs anywhere; .deb for Debian and Ubuntu",
@@ -41,7 +48,8 @@ const reduceMotion = matchMedia("(prefers-reduced-motion: reduce)").matches;
 function detectOS() {
   const ua = navigator.userAgent || "";
   const platform = (navigator.userAgentData && navigator.userAgentData.platform) || navigator.platform || "";
-  if (/android|iphone|ipad|ipod/i.test(ua) || (/Mac/i.test(platform) && navigator.maxTouchPoints > 1)) return "phone";
+  if (/android/i.test(ua)) return "android";
+  if (/iphone|ipad|ipod/i.test(ua) || (/Mac/i.test(platform) && navigator.maxTouchPoints > 1)) return "phone";
   if (/win/i.test(platform) || /Windows/i.test(ua)) return "windows";
   if (/mac/i.test(platform) || /Mac OS X/i.test(ua)) return "mac";
   if (/linux|x11|cros/i.test(platform + ua)) return "linux";
@@ -69,7 +77,7 @@ async function buildDownloads() {
     card.className = "os-card" + (os.id === OS ? " mine" : "");
     card.dataset.os = os.id;
     card.innerHTML = `${os.icon}
-      <div><div class="os-name">${os.name}${os.id === OS ? "<em>Your computer</em>" : ""}</div><div class="os-meta">${os.meta}</div></div>
+      <div><div class="os-name">${os.name}${os.id === OS ? `<em>Your ${os.id === "android" ? "phone" : "computer"}</em>` : ""}</div><div class="os-meta">${os.meta}</div></div>
       <div class="os-links"></div>`;
     const links = $(".os-links", card);
     os.files.forEach((f, i) => {
