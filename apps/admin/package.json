@@ -1,7 +1,7 @@
 {
   "name": "admin",
   "private": true,
-  "version": "1.2.2",
+  "version": "1.2.3",
   "type": "module",
   "scripts": {
     "dev": "vite",
@@ -33,7 +33,10 @@
       "icon": "public/icon-512.png",
       "target": [
         "dmg"
-      ]
+      ],
+      "extendInfo": {
+        "NSMicrophoneUsageDescription": "RMS uses the microphone for the Talk to RMS voice assistant."
+      }
     },
     "win": {
       "icon": "public/icon-512.png",

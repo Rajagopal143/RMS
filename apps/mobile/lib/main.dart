@@ -14,6 +14,8 @@ import 'package:permission_handler/permission_handler.dart';
 import 'package:webview_flutter/webview_flutter.dart';
 import 'package:webview_flutter_android/webview_flutter_android.dart';
 
+import 'printing.dart';
+
 /// Where the server is. Change with `--dart-define=RMS_API=...` when building for another domain.
 const apiBase = String.fromEnvironment('RMS_API', defaultValue: 'https://api.rms.makeyourb.com/api');
 const adminUrl = String.fromEnvironment('RMS_ADMIN', defaultValue: 'https://admin.rms.makeyourb.com/');
@@ -320,13 +322,18 @@ class _WebShellState extends State<WebShell> {
       ..addJavaScriptChannel('RMSApp', onMessageReceived: (m) {
         if (m.message == 'logout') unawaited(_signOut());
       })
+      // Printing: the screens ask, the phone prints, the answer goes back to the page.
+      ..addJavaScriptChannel('RMSPrint', onMessageReceived: (m) => unawaited(_printRequest(m.message)))
       ..setNavigationDelegate(
         NavigationDelegate(
           onPageStarted: (_) => setState(() {
             _loading = true;
             _error = null;
           }),
-          onPageFinished: (_) => setState(() => _loading = false),
+          onPageFinished: (_) {
+            setState(() => _loading = false);
+            unawaited(_web.runJavaScript(PhonePrinting.shim));
+          },
           onWebResourceError: (e) {
             if (e.isForMainFrame ?? true) {
               setState(() {
@@ -354,7 +361,25 @@ class _WebShellState extends State<WebShell> {
         allowed ? await request.grant() : await request.deny();
       });
     }
-    unawaited(_web.loadRequest(_start));
+    unawaited(_open());
+  }
+
+  /// Marks the web view as the RMS app (the screens then print through the phone), then opens the screens.
+  Future<void> _open() async {
+    final agent = await _web.getUserAgent();
+    await _web.setUserAgent('${agent ?? ''} RMSApp/1.0');
+    await _web.loadRequest(_start);
+  }
+
+  Future<void> _printRequest(String message) async {
+    final Map<String, dynamic> request;
+    try {
+      request = (jsonDecode(message) as Map).cast<String, dynamic>();
+    } catch (_) {
+      return;
+    }
+    final result = await PhonePrinting.handle(request['op'] as String? ?? '', request['args']);
+    await _web.runJavaScript('window.__rmsPhoneReply(${request['id']}, ${jsonEncode(result)});');
   }
 
   Future<void> _signOut() async {

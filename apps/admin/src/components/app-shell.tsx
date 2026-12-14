@@ -275,8 +275,8 @@ function BootstrapGate() {
         <Outlet />
       )}
       {/* The voice assistant is for whoever runs the restaurant, not for cashiers or floor staff. */}
-      {/* The installed desktop app has no voice chat. */}
-      {!desktop && data.features.assistant && user && ["owner", "manager"].includes(user.role) && <VoiceAssistant />}
+      {/* The voice assistant is for the restaurant's owner only: not managers, cashiers or floor staff. */}
+      {data.features.assistant && user?.role === "owner" && <VoiceAssistant />}
     </>
   );
 }

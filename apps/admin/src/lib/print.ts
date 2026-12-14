@@ -9,6 +9,7 @@ import {
   type Restaurant,
 } from "@workspace/shared";
 import { desktop } from "./desktop";
+import { inPhoneApp, phonePrinting, toBase64 } from "./phone";
 
 export interface PrintResult {
   label: string;
@@ -27,6 +28,14 @@ export async function printDocument(printer: (Pick<Printer, "connection" | "addr
       bytes: encodeEscPos(doc, paperWidth, paperHeight),
       html,
     });
+    return result.ok ? { label: doc.title, ok: true } : { label: doc.title, ok: false, error: result.error };
+  }
+  // The Android app prints straight to a USB (OTG), Bluetooth or network printer; its web view can't open a print dialog.
+  if (inPhoneApp) {
+    if (!printer) return { label: doc.title, ok: false, error: "Add a printer in Printers first" };
+    const bridge = await phonePrinting();
+    if (!bridge) return { label: doc.title, ok: false, error: "Printing isn't ready yet. Try again in a moment." };
+    const result = await bridge.print({ connection: printer.connection, address: printer.address, bytes: toBase64(encodeEscPos(doc, paperWidth, paperHeight)) });
     return result.ok ? { label: doc.title, ok: true } : { label: doc.title, ok: false, error: result.error };
   }
   return browserPrint(doc.title, html);

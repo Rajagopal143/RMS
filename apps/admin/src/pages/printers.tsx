@@ -11,6 +11,7 @@ import { cn } from "@workspace/ui/lib/utils";
 import { api, type Printer, type PrinterConnection, type PrintDocument } from "@workspace/shared";
 import { useBootstrap } from "../lib/session";
 import { desktop } from "../lib/desktop";
+import { inPhoneApp, phonePrinting, type PhonePrinter } from "../lib/phone";
 import { autoPrintWaiterKot, printDocument, setAutoPrintWaiterKot } from "../lib/print";
 import { EmptyState, FormField, PageHeader, ColorDot } from "../components/bits";
 
@@ -54,10 +55,19 @@ export function PrintersPage() {
   const [draft, setDraft] = useState<Draft | null>(null);
   const [systemPrinters, setSystemPrinters] = useState<{ name: string; displayName: string }[]>([]);
   const [serialPorts, setSerialPorts] = useState<string[]>([]);
+  /** In the Android app: printers on the OTG cable and paired Bluetooth printers. */
+  const [phonePrinters, setPhonePrinters] = useState<{ usb: PhonePrinter[]; bluetooth: PhonePrinter[] }>({ usb: [], bluetooth: [] });
   const [busy, setBusy] = useState(false);
   const [autoKot, setAutoKot] = useState(autoPrintWaiterKot());
 
   async function detect() {
+    if (inPhoneApp) {
+      const bridge = await phonePrinting();
+      const found = await bridge?.listPrinters();
+      if (found?.error) toast.error(found.error);
+      setPhonePrinters({ usb: found?.usb ?? [], bluetooth: found?.bluetooth ?? [] });
+      return;
+    }
     if (!desktop) return;
     const [sys, serial] = await Promise.all([desktop.listSystemPrinters(), desktop.listSerialPorts()]);
     setSystemPrinters(sys);
@@ -126,7 +136,7 @@ export function PrintersPage() {
           </Button>
         }
       />
-      {!desktop && (
+      {!desktop && !inPhoneApp && (
         <p className="mb-4 rounded-md bg-turmeric-soft px-3 py-2 text-sm">
           You're in a browser, so tickets open the print dialog. Open the RMS desktop app to print straight to USB, network and Bluetooth printers.
         </p>
@@ -266,7 +276,7 @@ export function PrintersPage() {
                 </FormField>
               </div>
 
-              <AddressField draft={draft} setDraft={setDraft} systemPrinters={systemPrinters} serialPorts={serialPorts} onRefresh={detect} />
+              <AddressField draft={draft} setDraft={setDraft} systemPrinters={systemPrinters} serialPorts={serialPorts} phonePrinters={phonePrinters} onRefresh={detect} />
 
               <div className="grid grid-cols-2 gap-3">
                 <FormField label="Prints" htmlFor="p-purpose">
@@ -326,12 +336,14 @@ function AddressField({
   setDraft,
   systemPrinters,
   serialPorts,
+  phonePrinters,
   onRefresh,
 }: {
   draft: Draft;
   setDraft: (d: Draft) => void;
   systemPrinters: { name: string; displayName: string }[];
   serialPorts: string[];
+  phonePrinters: { usb: PhonePrinter[]; bluetooth: PhonePrinter[] };
   onRefresh: () => void;
 }) {
   if (draft.connection === "network") {
@@ -342,24 +354,33 @@ function AddressField({
     );
   }
 
-  const options =
-    draft.connection === "usb"
+  const options = inPhoneApp
+    ? (draft.connection === "usb" ? phonePrinters.usb : phonePrinters.bluetooth).map((p) => ({ value: p.id, label: p.name }))
+    : draft.connection === "usb"
       ? systemPrinters.map((p) => ({ value: p.name, label: p.displayName }))
       : [
           ...serialPorts.map((s) => ({ value: s, label: `${s} (serial)` })),
           ...systemPrinters.map((p) => ({ value: p.name, label: `${p.displayName} (system printer)` })),
         ];
-  const hint =
-    draft.connection === "usb"
+  const hint = inPhoneApp
+    ? draft.connection === "usb"
+      ? "Plug the printer into this phone with an OTG cable and switch it on. Android asks once to let RMS use it. Leave empty to use whichever USB printer is plugged in."
+      : "Pair the printer in this phone's Bluetooth settings first, then tap refresh."
+    : draft.connection === "usb"
       ? "Pick the printer as installed on this computer. Leave empty to use the default printer."
       : "Pair the printer in your computer's Bluetooth settings first. On Windows, type its COM port, e.g. COM5.";
+  const canDetect = !!desktop || inPhoneApp;
 
   return (
-    <FormField label={draft.connection === "usb" ? "Printer on this computer" : "Bluetooth port"} htmlFor="p-addr" hint={hint}>
+    <FormField
+      label={draft.connection === "usb" ? (inPhoneApp ? "USB printer (OTG)" : "Printer on this computer") : inPhoneApp ? "Bluetooth printer" : "Bluetooth port"}
+      htmlFor="p-addr"
+      hint={hint}
+    >
       <div className="flex gap-2">
-        {desktop && options.length > 0 ? (
+        {canDetect && options.length > 0 ? (
           <NativeSelect id="p-addr" className="w-full" value={draft.address} onChange={(e) => setDraft({ ...draft, address: e.target.value })}>
-            <NativeSelectOption value="">{draft.connection === "usb" ? "Default printer" : "Choose…"}</NativeSelectOption>
+            <NativeSelectOption value="">{draft.connection === "usb" ? (inPhoneApp ? "Any USB printer plugged in" : "Default printer") : "Choose…"}</NativeSelectOption>
             {options.map((o) => (
               <NativeSelectOption key={o.value} value={o.value}>
                 {o.label}
@@ -370,12 +391,12 @@ function AddressField({
           <Input
             id="p-addr"
             className="font-mono"
-            placeholder={draft.connection === "usb" ? "EPSON_TM_T82" : "/dev/tty.RPP02N or COM5"}
+            placeholder={inPhoneApp ? (draft.connection === "usb" ? "Any USB printer" : "AA:BB:CC:DD:EE:FF") : draft.connection === "usb" ? "EPSON_TM_T82" : "/dev/tty.RPP02N or COM5"}
             value={draft.address}
             onChange={(e) => setDraft({ ...draft, address: e.target.value })}
           />
         )}
-        {desktop && (
+        {canDetect && (
           <Button type="button" variant="outline" size="icon" onClick={onRefresh} aria-label="Find printers again">
             <RefreshCw />
           </Button>

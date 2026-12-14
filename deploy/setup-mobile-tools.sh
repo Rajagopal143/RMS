@@ -43,15 +43,10 @@ yes | "$SDKMANAGER" --sdk_root="$SDK" --licenses >/dev/null 2>&1 || true
 "$SDKMANAGER" --sdk_root="$SDK" "platform-tools" "platforms;android-35" "build-tools;35.0.0"
 
 step "Flutter"
-if [ ! -d flutter ]; then
-  URL=$(FLUTTER_ARCH="$FLUTTER_ARCH" node -e '
-    fetch("https://storage.googleapis.com/flutter_infra_release/releases/releases_macos.json").then((r) => r.json()).then((j) => {
-      const stable = j.releases.find((r) => r.hash === j.current_release.stable && (r.dart_sdk_arch ?? "x64") === process.env.FLUTTER_ARCH);
-      console.log(`${j.base_url}/${stable.archive}`);
-    });')
-  echo "$URL"
-  curl -fL --retry 3 --progress-bar -o flutter.zip "$URL"
-  unzip -q flutter.zip && rm flutter.zip
+# Pinned: newer Flutter needs macOS 14, and 3.35 still runs on macOS 13. Override with FLUTTER_VERSION=...
+FLUTTER_VERSION="${FLUTTER_VERSION:-3.35.7}"
+if [ ! -x flutter/bin/flutter ]; then
+  git clone --depth 1 --branch "$FLUTTER_VERSION" https://github.com/flutter/flutter.git flutter
 fi
 export PATH="$TC/flutter/bin:$PATH"
 flutter config --no-analytics --android-sdk "$SDK" --jdk-dir "$JAVA_HOME" >/dev/null

@@ -63,7 +63,7 @@ restaurant's name to confirm; it can't be undone).
 
 ## Voice assistant
 
-**Talk to RMS** (bottom right of the admin app, for the owner and managers only) holds a spoken conversation using the Gemini Live
+**Talk to RMS** (bottom right of the admin app, on the website, desktop and phone apps, for the restaurant owner only) holds a spoken conversation using the Gemini Live
 API: it takes orders, adds expenses, foods, tables, staff and attendance, pays salaries, and
 answers questions about sales and profit. It asks for anything that's missing. Nothing changes
 without confirmation: simple changes by saying yes; money, logins and deletions only by tapping

@@ -10,7 +10,7 @@ import jwt from "jsonwebtoken";
 import { WebSocket, WebSocketServer } from "ws";
 import { z } from "zod";
 import { db, users, voicePricing, voiceSessions } from "@workspace/db";
-import { assertRestaurantAccess, JWT_SECRET } from "./auth.js";
+import { JWT_SECRET, assertRestaurantAccess, ownerShopIds } from "./auth.js";
 import { enabledFeatures } from "./features.js";
 import { HttpError } from "./http.js";
 
@@ -121,21 +121,26 @@ const PHOTO_SETTLE_MS = 1500;
 const PHOTO_NOTE =
   "[App] The user just shared this photo. Say in a sentence what it is, then offer the ways its details could be added to RMS using your tools, with show_options. Change nothing until they choose.";
 
-/** The same rules as the rest of the API: a signed-in owner or manager, a live subscription, the feature on. */
+/** The same rules as the rest of the API: the signed-in owner, a live subscription, the feature on. */
 async function authorise(token: string) {
   let userId: number;
+  let shop: number | null = null;
   try {
-    userId = Number((jwt.verify(token, JWT_SECRET) as jwt.JwtPayload).sub);
+    const payload = jwt.verify(token, JWT_SECRET) as jwt.JwtPayload;
+    userId = Number(payload.sub);
+    shop = typeof payload.shop === "number" ? payload.shop : null;
   } catch {
     throw new HttpError(401, "Your session has expired. Sign in again.");
   }
   const [user] = await db.select().from(users).where(eq(users.id, userId));
-  if (!user?.isActive || !user.restaurantId || !["owner", "manager"].includes(user.role)) {
-    throw new HttpError(403, "The voice assistant is for the owner and managers");
+  if (!user?.isActive || !user.restaurantId || user.role !== "owner") {
+    throw new HttpError(403, "The voice assistant is for the restaurant's owner");
   }
-  await assertRestaurantAccess(user.restaurantId);
-  if (!(await enabledFeatures(user.restaurantId)).assistant) throw new HttpError(403, "The voice assistant is switched off for this restaurant.");
-  return { userId, restaurantId: user.restaurantId };
+  // An owner working in another of their shops talks about that shop.
+  const restaurantId = shop && (await ownerShopIds(user.id, user.restaurantId)).includes(shop) ? shop : user.restaurantId;
+  await assertRestaurantAccess(restaurantId);
+  if (!(await enabledFeatures(restaurantId)).assistant) throw new HttpError(403, "The voice assistant is switched off for this restaurant.");
+  return { userId, restaurantId };
 }
 
 function converse(client: WebSocket, token: string) {
