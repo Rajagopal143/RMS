@@ -4,14 +4,13 @@ import { toast } from "sonner";
 import { Button } from "@workspace/ui/components/button";
 import { Input } from "@workspace/ui/components/input";
 import { Switch } from "@workspace/ui/components/switch";
-import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle } from "@workspace/ui/components/dialog";
 import { cn } from "@workspace/ui/lib/utils";
 import { api, featureInfo, type FeatureState, type RestaurantSummary } from "@workspace/shared";
 import { useApi } from "../../lib/hooks";
 import { ErrorNote } from "../../components/bits";
 
 /** The platform owner's controls for one restaurant: switch features, cap their data, or wipe it. */
-export function FeaturesDialog({ restaurant, onClose }: { restaurant: RestaurantSummary; onClose: () => void }) {
+export function FeaturesPanel({ restaurant }: { restaurant: RestaurantSummary }) {
   const base = `/platform/restaurants/${restaurant.id}/features`;
   const { data, error, setData } = useApi<FeatureState[]>(base);
 
@@ -37,23 +36,15 @@ export function FeaturesDialog({ restaurant, onClose }: { restaurant: Restaurant
   }
 
   return (
-    <Dialog open onOpenChange={(o) => !o && onClose()}>
-      <DialogContent className="max-h-[90svh] overflow-y-auto sm:max-w-3xl">
-        <DialogHeader>
-          <DialogTitle>{restaurant.name}: features and data</DialogTitle>
-          <DialogDescription>
-            Switch features on or off, see how much data each holds, or delete it.
-          </DialogDescription>
-        </DialogHeader>
-        {error && <ErrorNote>{error}</ErrorNote>}
-        {!data && !error && <p className="text-sm text-muted-foreground">Counting rows…</p>}
-        <div className="divide-y">
-          {data?.map((f) => (
-            <FeatureRow key={f.key} feature={f} restaurantName={restaurant.name} onChange={change} onReset={reset} />
-          ))}
-        </div>
-      </DialogContent>
-    </Dialog>
+    <>
+      {error && <ErrorNote>{error}</ErrorNote>}
+      {!data && !error && <p className="text-sm text-muted-foreground">Counting rows…</p>}
+      <div className="divide-y">
+        {data?.map((f) => (
+          <FeatureRow key={f.key} feature={f} restaurantName={restaurant.name} onChange={change} onReset={reset} />
+        ))}
+      </div>
+    </>
   );
 }
 

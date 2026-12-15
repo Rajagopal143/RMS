@@ -52,12 +52,27 @@ fs.writeFileSync(path.join(process.env.STAGE, "latest.json"), JSON.stringify({ v
 
 REMOTE_TMP="rms-publish-$VERSION"
 ssh -i "$KEY" "$HOST" "mkdir -p ~/$REMOTE_TMP"
+# A dropped connection carries on where it stopped (rsync keeps the part already sent), a few times over.
+send() {
+  local attempt
+  for attempt in 1 2 3 4 5 6; do
+    rsync --partial --append --timeout=120 -e "ssh -i '$KEY' -o ServerAliveInterval=15" "$1" "$HOST:$REMOTE_TMP/" && return 0
+    echo "Upload of $(basename "$1") interrupted (try $attempt); carrying on..."
+    sleep 10
+  done
+  return 1
+}
 # Installers first, the manifest last, so an app never sees a version whose file isn't there yet.
 for f in "$STAGE"/*; do
   [ "$(basename "$f")" = latest.json ] && continue
-  scp -q -i "$KEY" "$f" "$HOST:$REMOTE_TMP/"
+  send "$f"
 done
 scp -q -i "$KEY" "$STAGE/latest.json" "$HOST:$REMOTE_TMP/"
+# Every file on the server must match its fingerprint before anything live is replaced.
+ssh -i "$KEY" "$HOST" "cd ~/$REMOTE_TMP && python3 -c 'import json,hashlib,sys
+files=json.load(open(\"latest.json\"))[\"files\"]
+bad=[n for n,f in files.items() if hashlib.sha256(open(n,\"rb\").read()).hexdigest()!=f[\"sha256\"]]
+if bad: sys.exit(\"Damaged in upload: \"+\", \".join(bad))'"
 ssh -i "$KEY" "$HOST" "sudo mkdir -p $DEST && for f in \$(ls ~/$REMOTE_TMP | grep -v '^latest.json\$'); do sudo install -m 644 ~/$REMOTE_TMP/\$f $DEST/\$f; done && sudo install -m 644 ~/$REMOTE_TMP/latest.json $DEST/latest.json && rm -r ~/$REMOTE_TMP"
 
 echo "Published version $VERSION ($found files). Installed apps will offer the update."

@@ -1,10 +1,10 @@
 import { Router } from "express";
 import bcrypt from "bcryptjs";
-import { and, count, desc, eq, gt, gte, lt, sql } from "drizzle-orm";
+import { and, count, desc, eq, gt, gte, lt, max, ne, notInArray, sql } from "drizzle-orm";
 import { z } from "zod";
-import { db, ownerRestaurants, plans, restaurantFeatures, restaurants, subscriptions, users, voicePricing, voiceSessions } from "@workspace/db";
+import { db, diningTables, menuItems, orders, ownerRestaurants, plans, printers, restaurantFeatures, restaurants, subscriptions, users, voicePricing, voiceSessions } from "@workspace/db";
 import { FEATURES, type FeatureKey } from "@workspace/shared/features";
-import { requireAuth, requireRole } from "../lib/auth.js";
+import { activeSubscription, requireAuth, requireRole } from "../lib/auth.js";
 import { featureStates, resetFeature } from "../lib/features.js";
 import { currentPricing, monthRange, usageTotals } from "../lib/voice.js";
 import { HttpError, idParam, notFound, parse } from "../lib/http.js";
@@ -71,6 +71,7 @@ platformRouter.get("/restaurants", async (_req, res) => {
         ownerEmail: owner?.email ?? owner?.username ?? linked[0]?.email ?? linked[0]?.username ?? null,
         ownerName: owner?.name ?? linked[0]?.name ?? null,
         linkedOwners: linked.map((o) => ({ id: o.id, name: o.name, login: o.email ?? o.username })),
+        owner: owner ? { id: owner.id, name: owner.name, email: owner.email, username: owner.username } : null,
         subscription: sub && { ...sub, status: expired && sub.status === "active" ? "expired" : sub.status },
       };
     }),
@@ -134,6 +135,78 @@ platformRouter.patch("/restaurants/:id", async (req, res) => {
   const [r] = await db.update(restaurants).set(body).where(eq(restaurants.id, idParam(req.params.id))).returning();
   if (!r) throw notFound("Restaurant");
   res.json(r);
+});
+
+/** One restaurant at a glance: staff against the plan limit, menu, tables, printers and how much it is being used. */
+platformRouter.get("/restaurants/:id/overview", async (req, res) => {
+  const rid = idParam(req.params.id);
+  const [r] = await db.select().from(restaurants).where(eq(restaurants.id, rid));
+  if (!r) throw notFound("Restaurant");
+  const staff = await db.select({ role: users.role, n: count() }).from(users).where(and(eq(users.restaurantId, rid), eq(users.isActive, true))).groupBy(users.role);
+  const total = async (table: typeof menuItems | typeof diningTables | typeof printers) => {
+    const [row] = await db.select({ n: count() }).from(table).where(eq(table.restaurantId, rid));
+    return row?.n ?? 0;
+  };
+  const monthStart = new Date(new Date().getFullYear(), new Date().getMonth(), 1);
+  const [all] = await db.select({ n: count(), last: max(orders.createdAt) }).from(orders).where(eq(orders.restaurantId, rid));
+  const [month] = await db
+    .select({ n: count(), sales: sql<number>`coalesce(sum(${orders.total}), 0)::int` })
+    .from(orders)
+    .where(and(eq(orders.restaurantId, rid), gte(orders.createdAt, monthStart), ne(orders.status, "cancelled")));
+  const [open] = await db.select({ n: count() }).from(orders).where(and(eq(orders.restaurantId, rid), notInArray(orders.status, ["completed", "cancelled"])));
+  const sub = await activeSubscription(rid);
+  const [plan] = sub ? await db.select().from(plans).where(eq(plans.id, sub.planId)) : [];
+  const byRole = Object.fromEntries(staff.map((s) => [s.role, s.n]));
+  res.json({
+    staffByRole: byRole,
+    staffLogins: staff.filter((s) => s.role !== "owner").reduce((n, s) => n + s.n, 0),
+    maxStaff: plan?.maxStaff ?? null,
+    dishes: await total(menuItems),
+    tables: await total(diningTables),
+    printers: await total(printers),
+    orders: all?.n ?? 0,
+    lastOrderAt: all?.last ?? null,
+    ordersThisMonth: month?.n ?? 0,
+    salesThisMonth: month?.sales ?? 0,
+    openOrders: open?.n ?? 0,
+    createdAt: r.createdAt,
+  });
+});
+
+/** Changes the restaurant's owner login: their name, username and email. */
+platformRouter.patch("/restaurants/:id/owner", async (req, res) => {
+  const rid = idParam(req.params.id);
+  const body = parse(
+    z.object({
+      name: z.string().trim().min(1).optional(),
+      username: z.union([z.literal("").transform(() => null), z.string().trim().toLowerCase().regex(/^[a-z0-9._-]{3,30}$/, "Use 3 to 30 letters, numbers, dots, dashes or underscores")]).nullish(),
+      email: z.union([z.literal("").transform(() => null), z.email().trim().toLowerCase()]).nullish(),
+    }),
+    req.body,
+  );
+  const [owner] = await db.select().from(users).where(and(eq(users.restaurantId, rid), eq(users.role, "owner")));
+  if (!owner) throw notFound("Owner");
+  const username = body.username === undefined ? owner.username : body.username;
+  const email = body.email === undefined ? owner.email : body.email;
+  if (!username && !email) throw new HttpError(400, "The owner needs a username or an email to sign in with");
+  for (const [column, value] of [["username", username], ["email", email]] as const) {
+    if (!value || value === owner[column]) continue;
+    const [taken] = await db.select({ id: users.id }).from(users).where(eq(users[column], value));
+    if (taken) throw new HttpError(409, `Another login already uses that ${column}`);
+  }
+  const [updated] = await db.update(users).set({ name: body.name ?? owner.name, username, email }).where(eq(users.id, owner.id)).returning();
+  res.json({ id: updated!.id, name: updated!.name, username: updated!.username, email: updated!.email });
+});
+
+/** Removes a restaurant and everything under it (staff, menu, orders, expenses). The caller must type its name. */
+platformRouter.delete("/restaurants/:id", async (req, res) => {
+  const rid = idParam(req.params.id);
+  const { confirm } = parse(z.object({ confirm: z.string() }), req.body);
+  const [r] = await db.select().from(restaurants).where(eq(restaurants.id, rid));
+  if (!r) throw notFound("Restaurant");
+  if (confirm.trim() !== r.name.trim()) throw new HttpError(400, "Type the restaurant's exact name to delete it");
+  await db.delete(restaurants).where(eq(restaurants.id, rid));
+  res.status(204).end();
 });
 
 /** Every owner login, with the shop it belongs to, for picking an owner who runs more than one shop. */

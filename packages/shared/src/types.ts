@@ -71,6 +71,8 @@ export interface RestaurantSummary extends Restaurant {
   ownerName: string | null;
   /** Owners whose login is another shop but who also run this one. */
   linkedOwners?: { id: number; name: string; login: string | null }[];
+  /** The owner whose login belongs to this restaurant. */
+  owner?: { id: number; name: string; email: string | null; username: string | null } | null;
   subscription: Subscription | null;
 }
 

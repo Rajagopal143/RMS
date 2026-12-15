@@ -1,4 +1,5 @@
 import { useState } from "react";
+import { Link } from "react-router";
 import { Plus } from "lucide-react";
 import { toast } from "sonner";
 import { Button } from "@workspace/ui/components/button";
@@ -10,7 +11,6 @@ import { cn } from "@workspace/ui/lib/utils";
 import { api, formatMoney, type Plan, type RestaurantSummary, type Subscription } from "@workspace/shared";
 import { useApi } from "../../lib/hooks";
 import { ErrorNote, FormField, PageHeader } from "../../components/bits";
-import { FeaturesDialog } from "./features";
 
 interface Stats {
   restaurants: number;
@@ -54,8 +54,6 @@ export function RestaurantsPage() {
   const { data: stats, reload: reloadStats } = useApi<Stats>("/platform/stats");
   const { data: owners } = useApi<OwnerOption[]>("/platform/owners");
   const [creating, setCreating] = useState<typeof blank | null>(null);
-  const [selected, setSelected] = useState<RestaurantSummary | null>(null);
-  const [featuresFor, setFeaturesFor] = useState<RestaurantSummary | null>(null);
   const [busy, setBusy] = useState(false);
 
   const refresh = async () => {
@@ -154,11 +152,8 @@ export function RestaurantsPage() {
                     )}
                   </TableCell>
                   <TableCell className="whitespace-nowrap text-right">
-                    <Button size="sm" variant="ghost" onClick={() => setFeaturesFor(r)}>
-                      Features & data
-                    </Button>
-                    <Button size="sm" variant="outline" onClick={() => setSelected(r)}>
-                      Manage
+                    <Button size="sm" variant="outline" asChild>
+                      <Link to={`/platform/restaurants/${r.id}`}>Edit</Link>
                     </Button>
                   </TableCell>
                 </TableRow>
@@ -268,209 +263,7 @@ export function RestaurantsPage() {
         </DialogContent>
       </Dialog>
 
-      {featuresFor && <FeaturesDialog restaurant={featuresFor} onClose={() => setFeaturesFor(null)} />}
-      {selected && (
-        <ManageDialog restaurant={list?.find((r) => r.id === selected.id) ?? selected} plans={activePlans} onClose={() => setSelected(null)} onChanged={refresh} />
-      )}
     </div>
-  );
-}
-
-function ManageDialog({
-  restaurant,
-  plans,
-  onClose,
-  onChanged,
-}: {
-  restaurant: RestaurantSummary;
-  plans: Plan[];
-  onClose: () => void;
-  onChanged: () => Promise<void>;
-}) {
-  const { data: subs, reload } = useApi<Subscription[]>(`/platform/restaurants/${restaurant.id}/subscriptions`);
-  const [planId, setPlanId] = useState(String(restaurant.subscription?.planId ?? plans[0]?.id ?? ""));
-  const [password, setPassword] = useState("");
-  const [isActive, setIsActive] = useState(restaurant.isActive);
-
-  async function run(action: () => Promise<unknown>, message: string) {
-    try {
-      await action();
-      toast.success(message);
-      await Promise.all([reload(), onChanged()]);
-    } catch (e) {
-      toast.error((e as Error).message);
-    }
-  }
-
-  const plan = plans.find((p) => String(p.id) === planId);
-
-  return (
-    <Dialog open onOpenChange={(o) => !o && onClose()}>
-      <DialogContent className="sm:max-w-2xl">
-        <DialogHeader>
-          <DialogTitle>{restaurant.name}</DialogTitle>
-          <DialogDescription>
-            Owner: {restaurant.ownerName} ({restaurant.ownerEmail})
-          </DialogDescription>
-        </DialogHeader>
-
-        <SharedOwners restaurant={restaurant} onChanged={onChanged} />
-
-        <section className="grid gap-2">
-          <h3 className="text-sm font-semibold">Renew or change plan</h3>
-          <div className="flex gap-2">
-            <NativeSelect className="w-full" value={planId} onChange={(e) => setPlanId(e.target.value)} aria-label="Plan">
-              {plans.map((p) => (
-                <NativeSelectOption key={p.id} value={p.id}>
-                  {p.name} · {formatMoney(p.price)} / {p.durationDays} days
-                </NativeSelectOption>
-              ))}
-            </NativeSelect>
-            <Button
-              disabled={!plan}
-              onClick={() =>
-                run(
-                  () => api(`/platform/restaurants/${restaurant.id}/subscriptions`, { method: "POST", body: { planId: Number(planId) } }),
-                  `Added ${plan!.durationDays} days of ${plan!.name}`,
-                )
-              }
-            >
-              Add period
-            </Button>
-          </div>
-          <p className="text-xs text-muted-foreground">The new period starts when the current one ends, or today if it has already expired.</p>
-        </section>
-
-        <section className="max-h-52 overflow-y-auto rounded-md border">
-          <Table>
-            <TableHeader>
-              <TableRow>
-                <TableHead>Plan</TableHead>
-                <TableHead>From</TableHead>
-                <TableHead>To</TableHead>
-                <TableHead className="text-right">Amount</TableHead>
-                <TableHead />
-              </TableRow>
-            </TableHeader>
-            <TableBody>
-              {(subs ?? []).map((s) => (
-                <TableRow key={s.id} className={s.status === "cancelled" ? "opacity-50" : ""}>
-                  <TableCell>{s.planName}</TableCell>
-                  <TableCell className="tabular text-xs">{new Date(s.startsAt).toLocaleDateString("en-IN")}</TableCell>
-                  <TableCell className="tabular text-xs">{new Date(s.endsAt).toLocaleDateString("en-IN")}</TableCell>
-                  <TableCell className="tabular text-right">{formatMoney(s.amount)}</TableCell>
-                  <TableCell className="text-right">
-                    {s.status === "active" && new Date(s.endsAt) > new Date() ? (
-                      <Button
-                        size="sm"
-                        variant="ghost"
-                        className="text-chili"
-                        onClick={() => confirm("Cancel this period? If it's the current one, the restaurant loses access.") && run(() => api(`/platform/subscriptions/${s.id}/cancel`, { method: "POST" }), "Period cancelled")}
-                      >
-                        Cancel
-                      </Button>
-                    ) : (
-                      <span className="text-xs text-muted-foreground">{s.status === "cancelled" ? "Cancelled" : "Ended"}</span>
-                    )}
-                  </TableCell>
-                </TableRow>
-              ))}
-            </TableBody>
-          </Table>
-        </section>
-
-        <section className="grid grid-cols-2 gap-4 border-t pt-4">
-          <FormField label="Reset owner password" htmlFor="m-pass">
-            <div className="flex gap-2">
-              <Input id="m-pass" placeholder="New password" value={password} onChange={(e) => setPassword(e.target.value)} />
-              <Button
-                variant="outline"
-                disabled={password.length < 6}
-                onClick={() => run(() => api(`/platform/restaurants/${restaurant.id}/owner-password`, { method: "POST", body: { password } }), "Owner password changed").then(() => setPassword(""))}
-              >
-                Reset
-              </Button>
-            </div>
-          </FormField>
-          <FormField label="Access" hint="Disabling signs out everyone at this restaurant.">
-            <Button
-              variant={isActive ? "outline" : "default"}
-              className={isActive ? "text-chili" : ""}
-              onClick={() =>
-                run(async () => {
-                  await api(`/platform/restaurants/${restaurant.id}`, { method: "PATCH", body: { isActive: !isActive } });
-                  setIsActive(!isActive);
-                }, isActive ? "Restaurant disabled" : "Restaurant enabled")
-              }
-            >
-              {isActive ? "Disable restaurant" : "Enable restaurant"}
-            </Button>
-          </FormField>
-        </section>
-      </DialogContent>
-    </Dialog>
-  );
-}
-
-/** Owners of other shops who also run this one, with the same login. */
-function SharedOwners({ restaurant, onChanged }: { restaurant: RestaurantSummary; onChanged: () => Promise<unknown> }) {
-  const { data: owners } = useApi<OwnerOption[]>("/platform/owners");
-  const [pick, setPick] = useState("");
-  const linked = restaurant.linkedOwners ?? [];
-  const candidates = (owners ?? []).filter((o) => o.restaurantId !== restaurant.id && !linked.some((l) => l.id === o.id));
-
-  async function change(action: () => Promise<unknown>, message: string) {
-    try {
-      await action();
-      toast.success(message);
-      setPick("");
-      await onChanged();
-    } catch (e) {
-      toast.error((e as Error).message);
-    }
-  }
-
-  return (
-    <section className="grid gap-2">
-      <h3 className="text-sm font-semibold">Also run by</h3>
-      {linked.length === 0 && <p className="text-sm text-muted-foreground">Only its own owner. Add the owner of another shop to let them switch here with their login.</p>}
-      {linked.map((o) => (
-        <div key={o.id} className="flex items-center gap-2 text-sm">
-          <span className="min-w-0 flex-1 truncate">
-            {o.name} <span className="text-muted-foreground">· {o.login}</span>
-          </span>
-          <Button
-            size="sm"
-            variant="ghost"
-            className="text-chili"
-            onClick={() =>
-              confirm(`Stop ${o.name} running ${restaurant.name}? Their own shop is unaffected.`) &&
-              change(() => api(`/platform/restaurants/${restaurant.id}/owners/${o.id}`, { method: "DELETE" }), `${o.name} no longer runs ${restaurant.name}`)
-            }
-          >
-            Remove
-          </Button>
-        </div>
-      ))}
-      <div className="flex gap-2">
-        <NativeSelect className="w-full" value={pick} onChange={(e) => setPick(e.target.value)} aria-label="Owner to add">
-          <NativeSelectOption value="">Add an owner of another shop…</NativeSelectOption>
-          {candidates.map((o) => (
-            <NativeSelectOption key={o.id} value={o.id}>
-              {o.name} · {o.login ?? "no login"} · {o.restaurant ?? "no shop"}
-            </NativeSelectOption>
-          ))}
-        </NativeSelect>
-        <Button
-          disabled={!pick}
-          onClick={() =>
-            change(() => api(`/platform/restaurants/${restaurant.id}/owners`, { method: "POST", body: { userId: Number(pick) } }), `Added. They can switch to ${restaurant.name} now.`)
-          }
-        >
-          Add
-        </Button>
-      </div>
-    </section>
   );
 }
 
