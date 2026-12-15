@@ -2,7 +2,7 @@ import { Router } from "express";
 import bcrypt from "bcryptjs";
 import { and, count, desc, eq, gt, gte, lt, max, ne, notInArray, sql } from "drizzle-orm";
 import { z } from "zod";
-import { db, diningTables, menuItems, orders, ownerRestaurants, plans, printers, restaurantFeatures, restaurants, subscriptions, users, voicePricing, voiceSessions } from "@workspace/db";
+import { categories, db, diningTables, expenses, menuItems, orderItems, orders, ownerRestaurants, plans, printers, restaurantFeatures, restaurants, subscriptions, users, voicePricing, voiceSessions } from "@workspace/db";
 import { FEATURES, type FeatureKey } from "@workspace/shared/features";
 import { activeSubscription, requireAuth, requireRole } from "../lib/auth.js";
 import { featureStates, resetFeature } from "../lib/features.js";
@@ -170,6 +170,135 @@ platformRouter.get("/restaurants/:id/overview", async (req, res) => {
     salesThisMonth: month?.sales ?? 0,
     openOrders: open?.n ?? 0,
     createdAt: r.createdAt,
+  });
+});
+
+const dayIso = (d: Date) => `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}-${String(d.getDate()).padStart(2, "0")}`;
+
+/** Everything about one restaurant in one read: for the platform owner's view page. */
+platformRouter.get("/restaurants/:id/profile", async (req, res) => {
+  const rid = idParam(req.params.id);
+  const [restaurant] = await db.select().from(restaurants).where(eq(restaurants.id, rid));
+  if (!restaurant) throw notFound("Restaurant");
+
+  const now = new Date();
+  const todayStart = new Date(now.getFullYear(), now.getMonth(), now.getDate());
+  const monthStart = new Date(now.getFullYear(), now.getMonth(), 1);
+  const lastMonthStart = new Date(now.getFullYear(), now.getMonth() - 1, 1);
+  const sixMonthsAgo = new Date(now.getFullYear(), now.getMonth() - 5, 1);
+
+  // People: logins by role (never their passwords), and which categories each cook covers.
+  const cats = await db.select().from(categories).where(eq(categories.restaurantId, rid)).orderBy(categories.sortOrder, categories.id);
+  const people = await db.select().from(users).where(eq(users.restaurantId, rid)).orderBy(users.role, users.name);
+  const staff = people.map((u) => ({
+    id: u.id,
+    name: u.name,
+    username: u.username,
+    email: u.email,
+    role: u.role,
+    isActive: u.isActive,
+    createdAt: u.createdAt,
+    categories: cats.filter((c) => u.categoryIds.includes(c.id)).map((c) => c.name),
+  }));
+
+  // Menu.
+  const dishes = await db
+    .select({ categoryId: menuItems.categoryId, n: count(), veg: sql<number>`count(*) filter (where ${menuItems.isVeg})::int`, soldOut: sql<number>`count(*) filter (where not ${menuItems.isAvailable})::int` })
+    .from(menuItems)
+    .where(eq(menuItems.restaurantId, rid))
+    .groupBy(menuItems.categoryId);
+  const cooks = people.filter((u) => u.role === "cook" && u.isActive);
+  const menu = {
+    dishes: dishes.reduce((n, d) => n + d.n, 0),
+    veg: dishes.reduce((n, d) => n + d.veg, 0),
+    soldOut: dishes.reduce((n, d) => n + d.soldOut, 0),
+    uncategorised: dishes.find((d) => d.categoryId === null)?.n ?? 0,
+    categories: cats.map((c) => ({ id: c.id, name: c.name, color: c.color, dishes: dishes.find((d) => d.categoryId === c.id)?.n ?? 0, cooks: cooks.filter((u) => u.categoryIds.includes(c.id)).length })),
+  };
+
+  const [tableTotals] = await db.select({ n: count(), seats: sql<number>`coalesce(sum(${diningTables.seats}), 0)::int` }).from(diningTables).where(and(eq(diningTables.restaurantId, rid), eq(diningTables.isActive, true)));
+  const printerRows = await db.select().from(printers).where(eq(printers.restaurantId, rid)).orderBy(printers.id);
+
+  // Orders and sales (cancelled orders don't count).
+  const live = and(eq(orders.restaurantId, rid), ne(orders.status, "cancelled"));
+  const totals = async (from?: Date, to?: Date) => {
+    const [row] = await db
+      .select({ orders: count(), sales: sql<number>`coalesce(sum(${orders.total}), 0)::int` })
+      .from(orders)
+      .where(and(live, from ? gte(orders.createdAt, from) : undefined, to ? lt(orders.createdAt, to) : undefined));
+    return { orders: row?.orders ?? 0, sales: row?.sales ?? 0 };
+  };
+  const monthWhere = and(live, gte(orders.createdAt, monthStart));
+  const byType = await db.select({ type: orders.type, orders: count(), sales: sql<number>`coalesce(sum(${orders.total}), 0)::int` }).from(orders).where(monthWhere).groupBy(orders.type);
+  const [paid] = await db
+    .select({
+      cash: sql<number>`coalesce(sum(${orders.paidCash}), 0)::int`,
+      upi: sql<number>`coalesce(sum(${orders.paidUpi}), 0)::int`,
+      card: sql<number>`coalesce(sum(${orders.total}) filter (where ${orders.paymentMode} = 'card'), 0)::int`,
+      unpaid: sql<number>`coalesce(sum(${orders.total}) filter (where ${orders.paymentMode} is null), 0)::int`,
+    })
+    .from(orders)
+    .where(monthWhere);
+  const topDishes = await db
+    .select({ name: orderItems.name, qty: sql<number>`sum(${orderItems.qty})::int`, sales: sql<number>`sum(${orderItems.qty} * ${orderItems.price})::int` })
+    .from(orderItems)
+    .innerJoin(orders, eq(orders.id, orderItems.orderId))
+    .where(monthWhere)
+    .groupBy(orderItems.name)
+    .orderBy(desc(sql`sum(${orderItems.qty})`))
+    .limit(5);
+  const [open] = await db.select({ n: count() }).from(orders).where(and(eq(orders.restaurantId, rid), notInArray(orders.status, ["completed", "cancelled"])));
+  const [last] = await db.select({ at: max(orders.createdAt) }).from(orders).where(eq(orders.restaurantId, rid));
+  const thisMonth = await totals(monthStart);
+
+  // Spending (salaries paid are expenses too).
+  const spent = async (from?: string) => {
+    const [row] = await db
+      .select({ total: sql<number>`coalesce(sum(${expenses.amount}), 0)::int` })
+      .from(expenses)
+      .where(and(eq(expenses.restaurantId, rid), from ? gte(expenses.spentOn, from) : undefined));
+    return row?.total ?? 0;
+  };
+
+  // Voice: the last six months, with Google's cost and what is billed.
+  const monthKey = sql<string>`to_char(${voiceSessions.startedAt}, 'YYYY-MM')`;
+  const voiceMonths = await db
+    .select({ month: monthKey, ...usageTotals })
+    .from(voiceSessions)
+    .where(and(eq(voiceSessions.restaurantId, rid), gte(voiceSessions.startedAt, sixMonthsAgo)))
+    .groupBy(monthKey)
+    .orderBy(desc(monthKey));
+
+  res.json({
+    restaurant,
+    staff,
+    menu,
+    tables: { count: tableTotals?.n ?? 0, seats: tableTotals?.seats ?? 0 },
+    printers: printerRows.map((p) => ({
+      id: p.id,
+      name: p.name,
+      purpose: p.purpose,
+      connection: p.connection,
+      address: p.address,
+      paperWidth: p.paperWidth,
+      paperHeight: p.paperHeight,
+      isActive: p.isActive,
+      categories: cats.filter((c) => p.categoryIds.includes(c.id)).map((c) => c.name),
+    })),
+    orders: {
+      today: await totals(todayStart),
+      thisMonth,
+      lastMonth: await totals(lastMonthStart, monthStart),
+      allTime: await totals(),
+      average: thisMonth.orders ? Math.round(thisMonth.sales / thisMonth.orders) : 0,
+      byType,
+      payment: { cash: paid?.cash ?? 0, upi: paid?.upi ?? 0, card: paid?.card ?? 0, unpaid: paid?.unpaid ?? 0 },
+      topDishes,
+      open: open?.n ?? 0,
+      lastAt: last?.at ?? null,
+    },
+    expenses: { thisMonth: await spent(dayIso(monthStart)), allTime: await spent() },
+    voice: { months: voiceMonths.map(roundMoney) },
   });
 });
 

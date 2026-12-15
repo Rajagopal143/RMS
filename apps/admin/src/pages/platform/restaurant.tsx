@@ -1,6 +1,6 @@
 import { useState, type ReactNode } from "react";
 import { Link, useNavigate, useParams } from "react-router";
-import { ArrowLeft } from "lucide-react";
+import { ArrowLeft, Eye } from "lucide-react";
 import { toast } from "sonner";
 import { Button } from "@workspace/ui/components/button";
 import { Input } from "@workspace/ui/components/input";
@@ -65,14 +65,21 @@ export function RestaurantPage() {
         title={restaurant.name}
         description={restaurant.address ?? "No address yet"}
         actions={
-          <span
-            className={cn(
-              "rounded-full px-3 py-1 text-xs font-semibold",
-              !restaurant.isActive ? "bg-muted text-muted-foreground" : live ? "bg-basil/15 text-basil" : "bg-chili/10 text-chili",
-            )}
-          >
-            {!restaurant.isActive ? "Disabled" : live ? `${sub?.planName} · ${left} days left` : "Subscription expired"}
-          </span>
+          <>
+            <span
+              className={cn(
+                "rounded-full px-3 py-1 text-xs font-semibold",
+                !restaurant.isActive ? "bg-muted text-muted-foreground" : live ? "bg-basil/15 text-basil" : "bg-chili/10 text-chili",
+              )}
+            >
+              {!restaurant.isActive ? "Disabled" : live ? `${sub?.planName} · ${left} days left` : "Subscription expired"}
+            </span>
+            <Button asChild variant="outline">
+              <Link to={`/platform/restaurants/${restaurant.id}/view`}>
+                <Eye /> View everything
+              </Link>
+            </Button>
+          </>
         }
       />
       <div className="grid gap-6 lg:grid-cols-[1fr_380px]">

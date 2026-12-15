@@ -152,6 +152,9 @@ export function RestaurantsPage() {
                     )}
                   </TableCell>
                   <TableCell className="whitespace-nowrap text-right">
+                    <Button size="sm" variant="ghost" asChild>
+                      <Link to={`/platform/restaurants/${r.id}/view`}>View</Link>
+                    </Button>
                     <Button size="sm" variant="outline" asChild>
                       <Link to={`/platform/restaurants/${r.id}`}>Edit</Link>
                     </Button>
