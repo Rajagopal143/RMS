@@ -7,12 +7,14 @@ import { Input } from "@workspace/ui/components/input";
 import { Switch } from "@workspace/ui/components/switch";
 import { NativeSelect, NativeSelectOption } from "@workspace/ui/components/native-select";
 import { Dialog, DialogContent, DialogFooter, DialogHeader, DialogTitle } from "@workspace/ui/components/dialog";
+import { Stagger, StaggerItem } from "@workspace/ui/components/motion";
 import { cn } from "@workspace/ui/lib/utils";
 import { api, type Printer, type PrinterConnection, type PrintDocument } from "@workspace/shared";
 import { useBootstrap } from "../lib/session";
 import { desktop } from "../lib/desktop";
 import { autoPrintWaiterKot, printDocument, setAutoPrintWaiterKot } from "../lib/print";
-import { EmptyState, FormField, PageHeader, ColorDot } from "../components/bits";
+import { confirmAction } from "../lib/confirm";
+import { Chip, ColorDot, EmptyState, FormField, Notice, PageHeader, Pill } from "../components/bits";
 
 const CONNECTIONS: { id: PrinterConnection; label: string; icon: LucideIcon; hint: string }[] = [
   { id: "usb", label: "USB", icon: Usb, hint: "Plugged into this computer and installed in the OS." },
@@ -97,7 +99,7 @@ export function PrintersPage() {
   }
 
   async function remove(p: Printer) {
-    if (!confirm(`Remove ${p.name}?`)) return;
+    if (!(await confirmAction({ title: `Remove ${p.name}?`, description: p.purpose === "bill" ? "Bills won't print until you add another bill printer." : "Its kitchen tickets stop printing. Cooks still see orders on their screens.", confirmLabel: "Remove printer", destructive: true }))) return;
     await api(`/printers/${p.id}`, { method: "DELETE" }).catch((e) => toast.error(e.message));
     await reload();
   }
@@ -106,7 +108,7 @@ export function PrintersPage() {
   const uncovered = categories.filter((c) => !covered.has(c.id));
 
   return (
-    <div className="max-w-5xl">
+    <div>
       <PageHeader
         title="Printers"
         description="One bill printer at the counter, and kitchen (KOT) printers that each print the foods of the categories you pick."
@@ -121,12 +123,12 @@ export function PrintersPage() {
         }
       />
       {!desktop && (
-        <p className="mb-4 rounded-md bg-turmeric-soft px-3 py-2 text-sm">
+        <Notice>
           You're in a browser, so tickets open the print dialog. Open the RMS desktop app to print straight to USB, network and Bluetooth printers.
-        </p>
+        </Notice>
       )}
 
-      <label className="mb-5 flex items-start gap-3 rounded-lg border bg-card p-4">
+      <label className="panel mb-5 flex cursor-pointer items-start gap-4 p-4 sm:p-5">
         <Switch
           className="mt-0.5"
           checked={autoKot}
@@ -136,7 +138,7 @@ export function PrintersPage() {
           }}
         />
         <span>
-          <span className="block font-medium">Print KOTs for waiter orders on this computer</span>
+          <span className="block font-semibold">Print KOTs for waiter orders on this computer</span>
           <span className="block text-sm text-muted-foreground">
             Waiters send orders from their phones, which can't print. Turn this on for the one computer at the counter that should print their kitchen tickets. Keep the app open on it.
           </span>
@@ -144,21 +146,24 @@ export function PrintersPage() {
       </label>
 
       {printers.length === 0 ? (
-        <EmptyState title="No printers yet">Add your counter printer for bills, then a kitchen printer for the categories cooked in each section.</EmptyState>
+        <EmptyState title="No printers yet" icon={PrinterIcon}>Add your counter printer for bills, then a kitchen printer for the categories cooked in each section.</EmptyState>
       ) : (
-        <div className="grid gap-3 md:grid-cols-2">
+        <Stagger className="grid gap-4 md:grid-cols-2 xl:grid-cols-3">
           {printers.map((p) => {
             const conn = CONNECTIONS.find((c) => c.id === p.connection)!;
             const cats = categories.filter((c) => p.categoryIds.includes(c.id));
             return (
-              <div key={p.id} className={cn("rounded-lg border bg-card p-4", !p.isActive && "opacity-60")}>
-                <div className="flex items-start gap-3">
-                  <div className="grid size-10 place-items-center rounded-md bg-steel">
+              <StaggerItem key={p.id} className="panel flex flex-col p-5">
+                <div className={cn("flex items-start gap-4", !p.isActive && "opacity-60")}>
+                  <div className="grid size-11 place-items-center rounded-xl bg-royal-soft text-royal">
                     <conn.icon className="size-5" />
                   </div>
                   <div className="min-w-0 flex-1">
-                    <h2 className="text-lg font-semibold leading-tight">{p.name}</h2>
-                    <p className="text-sm text-muted-foreground">
+                    <div className="flex items-center gap-2">
+                      <h2 className="truncate text-lg leading-tight font-semibold">{p.name}</h2>
+                      {!p.isActive && <Pill className="bg-mist text-muted-foreground">Off</Pill>}
+                    </div>
+                    <div className="mt-1 text-sm text-muted-foreground">
                       {p.purpose === "bill" ? (
                         "Customer bills"
                       ) : cats.length > 0 ? (
@@ -171,29 +176,29 @@ export function PrintersPage() {
                           ))}
                         </span>
                       ) : (
-                        <span className="font-semibold text-chili">KOT, no categories picked</span>
+                        <span className="font-semibold text-danger-ink">KOT, no categories picked</span>
                       )}
-                    </p>
+                    </div>
                     <p className="tabular mt-1 truncate text-xs text-muted-foreground">
                       {conn.label} · {p.address || "system default"} · {p.paperWidth} mm
                     </p>
                   </div>
                 </div>
-                <div className="mt-3 flex gap-2 border-t pt-3">
+                <div className="mt-auto flex gap-2 pt-5">
                   <Button size="sm" variant="outline" onClick={() => test(p)}>
                     <PrinterIcon /> Test print
                   </Button>
                   <Button size="sm" variant="ghost" onClick={() => setDraft({ ...p })}>
                     <Pencil /> Edit
                   </Button>
-                  <Button size="sm" variant="ghost" className="ml-auto text-chili" onClick={() => remove(p)} aria-label={`Remove ${p.name}`}>
+                  <Button size="sm" variant="ghost" className="ml-auto text-danger-ink" onClick={() => remove(p)} aria-label={`Remove ${p.name}`}>
                     <Trash2 />
                   </Button>
                 </div>
-              </div>
+              </StaggerItem>
             );
           })}
-        </div>
+        </Stagger>
       )}
 
       <Dialog open={!!draft} onOpenChange={(o) => !o && setDraft(null)}>
@@ -209,10 +214,11 @@ export function PrintersPage() {
                     <button
                       key={c.id}
                       type="button"
+                      aria-pressed={draft.connection === c.id}
                       onClick={() => setDraft({ ...draft, connection: c.id, address: "" })}
                       className={cn(
-                        "flex flex-col items-start gap-1 rounded-lg border p-3 text-left text-sm",
-                        draft.connection === c.id ? "border-ink bg-turmeric-soft" : "hover:border-ink/40",
+                        "flex flex-col items-start gap-1 rounded-xl border p-3 text-left text-sm transition-colors",
+                        draft.connection === c.id ? "border-royal bg-royal-soft ring-1 ring-royal" : "hover:border-royal/40",
                       )}
                     >
                       <c.icon className="size-5" />
@@ -223,7 +229,7 @@ export function PrintersPage() {
                 </div>
               </FormField>
 
-              <div className="grid grid-cols-2 gap-3">
+              <div className="grid gap-3 sm:grid-cols-2">
                 <FormField label="Name" htmlFor="p-name">
                   <Input id="p-name" placeholder="e.g. Chinese kitchen" value={draft.name} onChange={(e) => setDraft({ ...draft, name: e.target.value })} />
                 </FormField>
@@ -251,16 +257,10 @@ export function PrintersPage() {
                     {categories.map((c) => {
                       const on = draft.categoryIds.includes(c.id);
                       return (
-                        <button
-                          key={c.id}
-                          type="button"
-                          aria-pressed={on}
-                          onClick={() => setDraft({ ...draft, categoryIds: on ? draft.categoryIds.filter((id) => id !== c.id) : [...draft.categoryIds, c.id] })}
-                          className={cn("inline-flex items-center gap-1.5 rounded-full border px-3 py-1 text-sm", on ? "border-ink bg-ink text-white" : "bg-card hover:border-ink/40")}
-                        >
+                        <Chip key={c.id} on={on} onClick={() => setDraft({ ...draft, categoryIds: on ? draft.categoryIds.filter((id) => id !== c.id) : [...draft.categoryIds, c.id] })}>
                           <ColorDot color={c.color} />
                           {c.name}
-                        </button>
+                        </Chip>
                       );
                     })}
                   </div>

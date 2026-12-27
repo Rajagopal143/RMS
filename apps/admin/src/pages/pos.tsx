@@ -1,16 +1,18 @@
 import { useMemo, useState } from "react";
 import { useSearchParams } from "react-router";
-import { Minus, Plus, Search, StickyNote, X } from "lucide-react";
+import { Minus, Plus, SearchX, ShoppingBag, StickyNote, UtensilsCrossed, X } from "lucide-react";
 import { toast } from "sonner";
+import { VegMark } from "@workspace/ui/components/brand";
 import { Button } from "@workspace/ui/components/button";
 import { Input } from "@workspace/ui/components/input";
 import { Checkbox } from "@workspace/ui/components/checkbox";
 import { Label } from "@workspace/ui/components/label";
 import { NativeSelect, NativeSelectOption } from "@workspace/ui/components/native-select";
+import { AnimatePresence, motion } from "@workspace/ui/components/motion";
 import { cn } from "@workspace/ui/lib/utils";
 import {
   api,
-  formatMoney,
+  money,
   ORDER_TYPE_LABEL,
   ORDER_TYPES,
   PAYMENT_MODES,
@@ -22,8 +24,8 @@ import {
 } from "@workspace/shared";
 import { useBootstrap } from "../lib/session";
 import { printOrder } from "../lib/print";
-import { toPaise, useApi } from "../lib/hooks";
-import { EmptyState, ColorDot } from "../components/bits";
+import { cleanAmount, toPaise, useApi, useRealtime } from "../lib/hooks";
+import { Chip, ColorDot, EmptyState, SearchInput, Segmented } from "../components/bits";
 
 interface CartLine {
   menuItemId: number;
@@ -51,8 +53,10 @@ export function PosPage() {
 
   const { categories, menuItems } = setup!;
   const tables = useApi<TableStatus[]>("/tables/status");
+  // Keep "free" and "open" in the table list true while waiters take orders.
+  useRealtime((e) => e.type !== "item.updated" && void tables.reload());
   const byId = useMemo(() => new Map(menuItems.map((m) => [m.id, m])), [menuItems]);
-  const categoryColor = (id: number | null) => categories.find((c) => c.id === id)?.color ?? "#9aa0a6";
+  const categoryColor = (id: number | null) => categories.find((c) => c.id === id)?.color ?? "#8a96b3";
 
   const visible = menuItems.filter(
     (m) =>
@@ -112,7 +116,7 @@ export function PosPage() {
       void tables.reload();
       if (order.noCookCategories.length) {
         toast.warning(`No cook is assigned to ${order.noCookCategories.join(", ")}`, {
-          description: "Those foods won't show on any kitchen screen. Give a cook that category in Staff logins.",
+          description: "Those foods won't show on any kitchen screen. Give a cook that category in Staff.",
           duration: 12000,
         });
       }
@@ -131,7 +135,7 @@ export function PosPage() {
 
   if (menuItems.length === 0) {
     return (
-      <EmptyState title="Your menu is empty" action={<Button asChild><a href="#/menu">Add menu items</a></Button>}>
+      <EmptyState title="Your menu is empty" icon={UtensilsCrossed} action={<Button asChild><a href="#/menu">Add menu items</a></Button>}>
         Add foods and give each one a category, then come back here to bill.
       </EmptyState>
     );
@@ -145,104 +149,108 @@ export function PosPage() {
         : type === "delivery" && !customerAddress
           ? "Enter the delivery address"
           : null;
+  const itemCount = cart.reduce((n, l) => n + l.qty, 0);
+  const inCart = (id: number) => cart.filter((l) => l.menuItemId === id).reduce((n, l) => n + l.qty, 0);
 
   return (
-    <div className="-mx-4 -my-5 grid grid-cols-[minmax(0,1fr)] sm:-mx-6 lg:-mx-8 lg:-my-7 lg:h-svh lg:grid-cols-[1fr_400px]">
+    <div className="-mx-4 -mt-5 grid grid-cols-[minmax(0,1fr)] sm:-mx-6 lg:-mx-8 lg:-mt-7 lg:-mb-10 lg:h-[calc(100svh-4rem)] lg:grid-cols-[minmax(0,1fr)_400px]">
       {/* Menu */}
-      <section className="flex min-h-0 flex-col px-4 py-5 sm:px-6 lg:px-8 lg:py-7">
-        <div className="mb-4 flex flex-wrap items-center gap-3">
-          <h1 className="text-2xl font-semibold sm:text-3xl">Billing</h1>
-          <div className="relative w-full sm:ml-auto sm:w-72">
-            <Search className="absolute left-2.5 top-1/2 size-4 -translate-y-1/2 text-muted-foreground" />
-            <Input className="pl-8" placeholder="Search dishes" value={query} onChange={(e) => setQuery(e.target.value)} />
-          </div>
+      <section className="flex min-h-0 flex-col px-4 py-5 sm:px-6 lg:px-8 lg:pt-7 lg:pb-0">
+        <div className="mb-4 flex flex-wrap items-center justify-between gap-3">
+          <h1 className="text-2xl font-bold sm:text-[1.75rem]">Billing</h1>
+          <SearchInput className="w-full sm:w-72" placeholder="Search dishes" value={query} onChange={(e) => setQuery(e.target.value)} />
         </div>
-        <div className="mb-4 flex flex-wrap gap-1.5">
-          {[{ id: "all" as const, name: "All" }, ...categories].map((c) => (
-            <button
-              key={c.id}
-              onClick={() => setCategoryId(c.id)}
-              className={cn(
-                "rounded-full border px-3.5 py-1.5 text-sm transition-colors",
-                categoryId === c.id ? "border-ink bg-ink text-white" : "bg-card hover:border-ink/40",
-              )}
-            >
+        <div className="scrollbar-none -mx-4 mb-4 flex gap-1.5 overflow-x-auto px-4 sm:-mx-6 sm:px-6 lg:mx-0 lg:flex-wrap lg:px-0">
+          {[{ id: "all" as const, name: "All", color: "" }, ...categories].map((c) => (
+            <Chip key={c.id} on={categoryId === c.id} onClick={() => setCategoryId(c.id)}>
+              {c.color && <ColorDot color={c.color} />}
               {c.name}
-            </button>
+            </Chip>
           ))}
         </div>
-        <div className="grid min-h-0 flex-1 auto-rows-min grid-cols-[repeat(auto-fill,minmax(140px,1fr))] gap-3 pb-6 sm:grid-cols-[repeat(auto-fill,minmax(170px,1fr))] lg:overflow-y-auto lg:pr-1">
-          {visible.map((m) => (
-            <button
-              key={m.id}
-              onClick={() => add(m)}
-              disabled={!m.isAvailable}
-              className="group relative flex min-h-24 flex-col justify-between rounded-lg border bg-card p-3 text-left transition hover:-translate-y-0.5 hover:border-ink/40 hover:shadow-md disabled:cursor-not-allowed disabled:opacity-45 disabled:hover:translate-y-0"
-              style={{ boxShadow: `inset 0 3px 0 ${categoryColor(m.categoryId)}` }}
-            >
-              <span className="flex items-start gap-1.5 text-sm font-medium leading-snug">
-                <span
-                  className={cn("mt-1 size-2.5 shrink-0 rounded-[2px] border", m.isVeg ? "border-basil" : "border-chili")}
-                  title={m.isVeg ? "Veg" : "Non-veg"}
-                >
-                  <span className={cn("m-[2px] block size-1 rounded-full", m.isVeg ? "bg-basil" : "bg-chili")} />
+        {visible.length === 0 && (
+          <EmptyState title="No dishes match" icon={SearchX} action={<Button variant="outline" onClick={() => { setQuery(""); setCategoryId("all"); }}>Show all dishes</Button>}>
+            Check the spelling or pick another category.
+          </EmptyState>
+        )}
+        <div className="scroll-thin -m-1 grid min-h-0 flex-1 auto-rows-min grid-cols-[repeat(auto-fill,minmax(145px,1fr))] gap-3 p-1 pb-6 sm:grid-cols-[repeat(auto-fill,minmax(172px,1fr))] lg:overflow-y-auto">
+          {visible.map((m) => {
+            const count = inCart(m.id);
+            return (
+              <button
+                key={m.id}
+                onClick={() => add(m)}
+                disabled={!m.isAvailable}
+                className={cn(
+                  "lift panel relative flex min-h-28 flex-col justify-between overflow-hidden p-3.5 text-left disabled:cursor-not-allowed disabled:opacity-50",
+                  count > 0 && "border-royal/50 bg-royal-soft/50",
+                )}
+              >
+                <span className="absolute inset-x-0 top-0 h-1" style={{ background: categoryColor(m.categoryId) }} />
+                <span className="flex items-start gap-2 pt-1 text-sm leading-snug font-semibold">
+                  <VegMark veg={m.isVeg} className="mt-0.5" />
+                  {m.name}
                 </span>
-                {m.name}
-              </span>
-              <span className="mt-2 flex items-center justify-between text-xs text-muted-foreground">
-                <span className="tabular text-sm text-foreground">{formatMoney(m.price)}</span>
-                {!m.isAvailable && "Sold out"}
-              </span>
-            </button>
-          ))}
+                <span className="mt-3 flex items-center justify-between">
+                  <span className="text-sm tabular">{money(m.price)}</span>
+                  {!m.isAvailable ? (
+                    <span className="text-xs font-semibold text-danger-ink">Sold out</span>
+                  ) : (
+                    count > 0 && (
+                      <motion.span key={count} initial={{ scale: 0.6 }} animate={{ scale: 1 }} transition={{ duration: 0.18 }} className="grid h-6 min-w-6 place-items-center rounded-full bg-royal px-1.5 text-xs font-bold text-white tabular">
+                        {count}
+                      </motion.span>
+                    )
+                  )}
+                </span>
+              </button>
+            );
+          })}
         </div>
       </section>
 
-      {/* Phones: the order ticket sits below the menu, so offer a jump to it. */}
-      {cart.length > 0 && (
-        <button
-          onClick={() => document.getElementById("order-ticket")?.scrollIntoView({ behavior: "smooth" })}
-          className="fixed bottom-4 left-1/2 z-20 -translate-x-1/2 rounded-full bg-ink px-5 py-3 text-sm font-semibold text-white shadow-lg lg:hidden"
-        >
-          View order · {cart.reduce((n, l) => n + l.qty, 0)} items · {formatMoney(total)}
-        </button>
-      )}
+      {/* Phones: the order sits below the menu, so offer a jump to it. */}
+      <AnimatePresence>
+        {cart.length > 0 && (
+          <motion.button
+            initial={{ y: 24, opacity: 0 }}
+            animate={{ y: 0, opacity: 1 }}
+            exit={{ y: 24, opacity: 0 }}
+            onClick={() => document.getElementById("order-ticket")?.scrollIntoView({ behavior: "smooth" })}
+            className="fixed inset-x-4 bottom-[calc(4.5rem+env(safe-area-inset-bottom))] z-20 mx-auto flex h-13 max-w-md items-center gap-3 rounded-2xl bg-navy px-5 text-sm font-semibold text-white shadow-float lg:hidden"
+          >
+            <ShoppingBag className="size-5 text-teal-bright" />
+            View order · {itemCount} {itemCount === 1 ? "item" : "items"}
+            <span className="ml-auto tabular">{money(total)}</span>
+          </motion.button>
+        )}
+      </AnimatePresence>
 
       {/* Order ticket */}
-      <aside id="order-ticket" className="flex min-h-0 flex-col border-t bg-steel/60 p-4 sm:p-5 lg:border-l lg:border-t-0">
-        <div className="ticket flex min-h-[420px] flex-1 flex-col px-5 pt-4 lg:min-h-0" style={{ ["--ticket-accent" as string]: "var(--color-ink)" }}>
-          <div className="grid grid-cols-3 gap-1 rounded-md bg-muted p-1 font-sans">
-            {ORDER_TYPES.map((t) => (
-              <button
-                key={t}
-                onClick={() => setType(t)}
-                className={cn("rounded px-2 py-1.5 text-sm", type === t ? "bg-card font-semibold shadow-sm" : "text-muted-foreground")}
-              >
-                {ORDER_TYPE_LABEL[t]}
-              </button>
-            ))}
-          </div>
+      <aside id="order-ticket" className="flex min-h-0 scroll-mt-16 flex-col border-t bg-mist/70 p-4 sm:p-5 max-lg:pb-24 lg:border-t-0 lg:border-l">
+        <div className="ticket flex min-h-[420px] flex-1 flex-col px-5 pt-4 lg:min-h-0" style={{ ["--ticket-accent" as string]: "var(--color-royal)" }}>
+          <Segmented id="order-type" label="Order type" value={type} onChange={setType} options={ORDER_TYPES.map((t) => ({ value: t, label: ORDER_TYPE_LABEL[t] }))} />
 
-          <div className="mt-3 grid grid-cols-2 gap-2 font-sans">
+          <div className="mt-3 grid grid-cols-2 gap-2">
             {type === "dine_in" &&
               (tables.data?.length === 0 ? (
-                <a href="#/tables" className="col-span-2 rounded-md bg-turmeric-soft px-3 py-2 text-sm">
+                <a href="#/tables" className="col-span-2 rounded-lg bg-warning-soft px-3 py-2 text-sm">
                   No tables yet. <span className="font-semibold underline">Add tables</span>
                 </a>
               ) : (
-              <NativeSelect className="w-full" value={tableId ?? ""} onChange={(e) => setTableId(Number(e.target.value) || null)} aria-label="Table">
-                <NativeSelectOption value="">Pick a table</NativeSelectOption>
-                {(tables.data ?? []).map((t) => (
-                  <NativeSelectOption key={t.id} value={t.id}>
-                    {t.name}
-                    {t.order ? ` · open ${formatMoney(t.order.total)}` : " · free"}
-                  </NativeSelectOption>
-                ))}
-              </NativeSelect>
+                <NativeSelect className="w-full" value={tableId ?? ""} onChange={(e) => setTableId(Number(e.target.value) || null)} aria-label="Table">
+                  <NativeSelectOption value="">Pick a table</NativeSelectOption>
+                  {(tables.data ?? []).map((t) => (
+                    <NativeSelectOption key={t.id} value={t.id}>
+                      {t.name}
+                      {t.order ? ` · open ${money(t.order.total)}` : " · free"}
+                    </NativeSelectOption>
+                  ))}
+                </NativeSelect>
               ))}
             <Input placeholder="Customer name" value={customerName} onChange={(e) => setCustomerName(e.target.value)} aria-label="Customer name" />
             {type !== "dine_in" && (
-              <Input placeholder="Phone" value={customerPhone} onChange={(e) => setCustomerPhone(e.target.value)} aria-label="Phone" />
+              <Input placeholder="Phone" type="tel" value={customerPhone} onChange={(e) => setCustomerPhone(e.target.value)} aria-label="Phone" />
             )}
             {type === "delivery" && (
               <Input
@@ -257,25 +265,32 @@ export function PosPage() {
 
           <hr className="ticket-rule my-3" />
 
-          <div className="min-h-0 flex-1 space-y-2 overflow-y-auto">
-            {lines.length === 0 && <p className="py-10 text-center text-muted-foreground">Tap dishes to add them</p>}
+          <div className="scroll-thin -mr-2 min-h-0 flex-1 space-y-1 overflow-y-auto pr-2">
+            {lines.length === 0 && (
+              <div className="py-10 text-center text-muted-foreground">
+                <ShoppingBag className="mx-auto mb-2 size-7 opacity-50" />
+                Tap dishes to add them
+              </div>
+            )}
             {lines.map((l, i) => (
-              <div key={i}>
-                <div className="flex items-center gap-2">
+              <div key={i} className="animate-in duration-200 fade-in-0 slide-in-from-left-2">
+                <div className="flex items-center gap-1.5">
                   <ColorDot color={categoryColor(l.item.categoryId)} />
-                  <span className="min-w-0 flex-1 truncate">{l.item.name}</span>
-                  <button className="rounded p-1 hover:bg-muted" onClick={() => change(i, { qty: l.qty - 1 })} aria-label="Less">
-                    <Minus className="size-3.5" />
-                  </button>
-                  <span className="w-5 text-center">{l.qty}</span>
-                  <button className="rounded p-1 hover:bg-muted" onClick={() => change(i, { qty: l.qty + 1 })} aria-label="More">
-                    <Plus className="size-3.5" />
-                  </button>
-                  <span className="w-20 text-right">{formatMoney(l.item.price * l.qty)}</span>
+                  <span className="min-w-0 flex-1 leading-tight">{l.item.name}</span>
+                  <span className="flex shrink-0 items-center rounded-lg bg-muted">
+                    <button className="grid size-9 place-items-center rounded-lg hover:bg-mist sm:size-7" onClick={() => change(i, { qty: l.qty - 1 })} aria-label={`One less ${l.item.name}`}>
+                      <Minus className="size-3.5" />
+                    </button>
+                    <span className="w-5 text-center font-semibold tabular">{l.qty}</span>
+                    <button className="grid size-9 place-items-center rounded-lg hover:bg-mist sm:size-7" onClick={() => change(i, { qty: l.qty + 1 })} aria-label={`One more ${l.item.name}`}>
+                      <Plus className="size-3.5" />
+                    </button>
+                  </span>
+                  <span className="w-20 shrink-0 text-right tabular">{money(l.item.price * l.qty)}</span>
                   <button
-                    className={cn("rounded p-1 hover:bg-muted", l.notes && "text-turmeric")}
+                    className={cn("grid size-9 shrink-0 place-items-center rounded-lg hover:bg-muted sm:size-7", l.notes ? "text-warning-ink" : "text-muted-foreground")}
                     onClick={() => setNoteFor(noteFor === i ? null : i)}
-                    aria-label="Cooking note"
+                    aria-label={`Cooking note for ${l.item.name}`}
                   >
                     <StickyNote className="size-3.5" />
                   </button>
@@ -284,8 +299,9 @@ export function PosPage() {
                   <div className="mt-1 flex gap-1 pl-4">
                     <Input
                       autoFocus
-                      className="h-8 font-sans text-xs"
+                      className="h-9 text-xs sm:h-8"
                       placeholder="e.g. less spicy, no onion"
+                      aria-label={`Cooking note for ${l.item.name}`}
                       value={l.notes}
                       onChange={(e) => change(i, { notes: e.target.value })}
                       onKeyDown={(e) => e.key === "Enter" && setNoteFor(null)}
@@ -302,43 +318,27 @@ export function PosPage() {
 
           <hr className="ticket-rule my-3" />
           <div className="space-y-1 text-sm">
-            <Row label="Subtotal" value={formatMoney(subtotal)} />
+            <Row label="Subtotal" value={money(subtotal)} />
             {!dineIn && (
-            <div className="flex items-center justify-between">
-              <span>Discount ₹</span>
-              <Input
-                className="h-7 w-24 text-right font-mono"
-                inputMode="decimal"
-                value={discount}
-                onChange={(e) => setDiscount(e.target.value.replace(/[^\d.]/g, ""))}
-                aria-label="Discount in rupees"
-              />
-            </div>
+              <div className="flex items-center justify-between">
+                <span>Discount ₹</span>
+                <Input className="h-9 w-24 text-right tabular sm:h-7" inputMode="decimal" value={discount} onChange={(e) => setDiscount(cleanAmount(e.target.value))} aria-label="Discount in rupees" />
+              </div>
             )}
-            <div className="flex justify-between pt-1 text-lg font-bold">
+            <div className="flex justify-between pt-1 text-xl font-bold">
               <span>{dineIn && openOrder ? "Adding" : "Total"}</span>
-              <span>{formatMoney(total)}</span>
+              <span className="tabular">{money(total)}</span>
             </div>
             {dineIn && openOrder && (
               <p className="text-xs text-muted-foreground">
-                Table {openOrder.tableNo} already has {formatMoney(openOrder.total)} open. The bill is settled from Tables.
+                Table {openOrder.tableNo} already has {money(openOrder.total)} open. The bill is settled from Tables.
               </p>
             )}
           </div>
           {!dineIn && (
-          <div className="mt-3 grid grid-cols-3 gap-1 font-sans">
-            {PAYMENT_MODES.map((m) => (
-              <button
-                key={m}
-                onClick={() => setPaymentMode(m)}
-                className={cn("rounded border py-1.5 text-sm uppercase", paymentMode === m ? "border-ink bg-ink text-white" : "bg-card")}
-              >
-                {m}
-              </button>
-            ))}
-          </div>
+            <Segmented id="payment" label="Payment" className="mt-3" value={paymentMode} onChange={setPaymentMode} options={PAYMENT_MODES.map((m) => ({ value: m, label: m === "upi" ? "UPI" : m === "cash" ? "Cash" : "Card" }))} />
           )}
-          <div className="mb-2 mt-3 flex gap-5 font-sans text-sm">
+          <div className="mt-3 mb-2 flex gap-5 text-sm">
             <Label className="flex items-center gap-2 font-normal">
               <Checkbox checked={printKot} onCheckedChange={(v) => setPrintKot(v === true)} /> Print KOT
             </Label>
@@ -349,8 +349,8 @@ export function PosPage() {
             )}
           </div>
         </div>
-        <Button size="lg" className="mt-4 h-12 text-base" disabled={busy || !!missing} onClick={placeOrder}>
-          {busy ? "Sending…" : (missing ?? (dineIn ? `Send to kitchen · ${formatMoney(total)}` : `Place order · ${formatMoney(total)}`))}
+        <Button size="lg" className="mt-4 h-13 shrink-0 rounded-xl text-base" disabled={busy || !!missing} onClick={placeOrder}>
+          {busy ? "Sending…" : (missing ?? (dineIn ? `Send to kitchen · ${money(total)}` : `Place order · ${money(total)}`))}
         </Button>
       </aside>
     </div>
@@ -361,7 +361,7 @@ function Row({ label, value }: { label: string; value: string }) {
   return (
     <div className="flex justify-between">
       <span>{label}</span>
-      <span>{value}</span>
+      <span className="tabular">{value}</span>
     </div>
   );
 }

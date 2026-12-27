@@ -1,15 +1,17 @@
 import { useState } from "react";
-import { Pencil, Plus, Tags, Trash2, X } from "lucide-react";
+import { CircleDollarSign, Download, Pencil, PiggyBank, Plus, Tags, Trash2, Wallet, X } from "lucide-react";
 import { toast } from "sonner";
 import { Button } from "@workspace/ui/components/button";
 import { Input } from "@workspace/ui/components/input";
 import { Dialog, DialogContent, DialogFooter, DialogHeader, DialogTitle } from "@workspace/ui/components/dialog";
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@workspace/ui/components/table";
+import { Reveal } from "@workspace/ui/components/motion";
 import { cn } from "@workspace/ui/lib/utils";
 import {
   api,
   EXPENSE_PAYMENT_MODES,
-  formatMoney,
+  money,
+  moneyWhole,
   TAG_COLORS,
   type Expense,
   type ExpensePaymentMode,
@@ -17,40 +19,15 @@ import {
   type ExpenseTag,
 } from "@workspace/shared";
 import { useSession } from "../lib/session";
-import { todayIso, toPaise, toRupees, useApi } from "../lib/hooks";
-import { EmptyState, ErrorNote, FormField, PageHeader } from "../components/bits";
+import { cleanAmount, dayLabel, isSavedRange, resolveRange, todayIso, toPaise, toRupees, useApi, usePersisted, useUrlAction, type SavedRange } from "../lib/hooks";
+import { confirmAction } from "../lib/confirm";
+import { downloadCsv } from "../lib/csv";
+import { DateRangePicker } from "../components/date-range";
+import { Chip, ColorDot, EmptyState, ErrorNote, FormField, PageHeader, SearchInput, Segmented, StatCard, TableSkeleton } from "../components/bits";
 
-const UNTAGGED = "#9aa0a6";
-
-function iso(d: Date) {
-  return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}-${String(d.getDate()).padStart(2, "0")}`;
-}
-
-const PRESETS: { label: string; range: () => { from: string; to: string } }[] = [
-  { label: "Today", range: () => ({ from: todayIso(), to: todayIso() }) },
-  {
-    label: "Last 7 days",
-    range: () => {
-      const d = new Date();
-      d.setDate(d.getDate() - 6);
-      return { from: iso(d), to: todayIso() };
-    },
-  },
-  {
-    label: "This month",
-    range: () => {
-      const d = new Date();
-      return { from: iso(new Date(d.getFullYear(), d.getMonth(), 1)), to: todayIso() };
-    },
-  },
-  {
-    label: "Last month",
-    range: () => {
-      const d = new Date();
-      return { from: iso(new Date(d.getFullYear(), d.getMonth() - 1, 1)), to: iso(new Date(d.getFullYear(), d.getMonth(), 0)) };
-    },
-  },
-];
+const UNTAGGED = "#8a96b3";
+/** The most entries the server sends for one period. */
+const LIST_LIMIT = 500;
 
 interface Draft {
   id?: number;
@@ -62,12 +39,12 @@ interface Draft {
   paymentMode: ExpensePaymentMode;
 }
 
-const shortDate = (s: string) => new Date(`${s}T00:00:00`).toLocaleDateString("en-IN", { day: "numeric", month: "short" });
-
 export function ExpensesPage() {
   const { user } = useSession();
   const isManager = user?.role === "owner" || user?.role === "manager";
-  const [range, setRange] = useState(PRESETS[2]!.range());
+  const [saved, setSaved] = usePersisted<SavedRange>("expenses.range", { preset: "month" }, isSavedRange);
+  const range = resolveRange(saved);
+  const [query, setQuery] = useState("");
   const [tagFilter, setTagFilter] = useState<number | null>(null);
   const [draft, setDraft] = useState<Draft | null>(null);
   const [managingTags, setManagingTags] = useState(false);
@@ -95,7 +72,7 @@ export function ExpensesPage() {
     try {
       if (draft.id) await api(`/expenses/${draft.id}`, { method: "PATCH", body });
       else await api("/expenses", { method: "POST", body });
-      toast.success(draft.id ? "Expense saved" : `Added ${formatMoney(body.amount)} expense`);
+      toast.success(draft.id ? "Expense saved" : `Added ${money(body.amount)} expense`);
       setDraft(null);
       await refresh();
     } catch (e) {
@@ -106,20 +83,33 @@ export function ExpensesPage() {
   }
 
   async function remove(e: Expense) {
-    if (!confirm(`Delete this ${formatMoney(e.amount)} expense?`)) return;
+    if (!(await confirmAction({ title: `Delete this ${money(e.amount)} expense?`, description: `${e.vendor ?? tagOf(e.tagId)?.name ?? "Untagged"}, ${dayLabel(e.spentOn, true)}. This can't be undone.`, confirmLabel: "Delete expense", destructive: true }))) return;
     await api(`/expenses/${e.id}`, { method: "DELETE" }).catch((err) => toast.error(err.message));
     await refresh();
   }
 
   const newDraft = (): Draft => ({ amount: "", spentOn: todayIso(), tagId: tagFilter ?? tags.data?.[0]?.id ?? null, vendor: "", note: "", paymentMode: "cash" });
+  useUrlAction("new", () => setDraft(newDraft()));
+
+  const q = query.trim().toLowerCase();
+  const entries = (list.data ?? []).filter((e) => !q || [e.vendor, e.note, e.addedBy, tagOf(e.tagId)?.name].some((t) => t?.toLowerCase().includes(q)));
+  const entriesTotal = entries.reduce((s, e) => s + e.amount, 0);
+
+  function exportCsv() {
+    downloadCsv(`rms-expenses-${range.from}-to-${range.to}.csv`, [
+      ["Date", "Tag", "Paid to", "Note", "Paid by", "Added by", "Amount (₹)"],
+      ...entries.map((e) => [e.spentOn, tagOf(e.tagId)?.name ?? "Untagged", e.vendor, e.note, e.paymentMode?.toUpperCase(), e.addedBy, e.amount / 100]),
+    ]);
+  }
 
   return (
-    <div className="max-w-6xl">
+    <div>
       <PageHeader
         title="Expenses"
         description="Record what the restaurant spends and tag each expense, like Vegetables, Gas or Salary, to see where the money goes."
         actions={
           <>
+            <DateRangePicker value={saved} onChange={setSaved} />
             <Button variant="outline" onClick={() => setManagingTags(true)}>
               <Tags /> Tags
             </Button>
@@ -130,45 +120,24 @@ export function ExpensesPage() {
         }
       />
 
-      {/* Filters: one row above everything they affect. */}
-      <div className="mb-5 flex flex-wrap items-center gap-2">
-        {PRESETS.map((p) => {
-          const r = p.range();
-          const on = r.from === range.from && r.to === range.to;
-          return (
-            <button
-              key={p.label}
-              onClick={() => setRange(r)}
-              className={cn("rounded-full border px-3 py-1.5 text-sm", on ? "border-ink bg-ink text-white" : "bg-card hover:border-ink/40")}
-            >
-              {p.label}
-            </button>
-          );
-        })}
-        <div className="flex w-full items-center gap-2 text-sm sm:ml-auto sm:w-auto">
-          <Input type="date" className="min-w-0 flex-1 sm:w-40 sm:flex-none" value={range.from} max={range.to} onChange={(e) => e.target.value && setRange({ ...range, from: e.target.value })} aria-label="From" />
-          <span className="text-muted-foreground">to</span>
-          <Input type="date" className="min-w-0 flex-1 sm:w-40 sm:flex-none" value={range.to} min={range.from} onChange={(e) => e.target.value && setRange({ ...range, to: e.target.value })} aria-label="To" />
-        </div>
-      </div>
-
       {summary.data && (
         <>
-          <div className="grid divide-y rounded-lg border bg-card sm:grid-cols-3 sm:divide-x sm:divide-y-0">
-            <Stat label="Sales" value={formatMoney(summary.data.sales)} />
-            <Stat label="Expenses" value={formatMoney(summary.data.total)} />
-            <Stat
-              label="Net"
-              value={`${summary.data.net < 0 ? "−" : ""}${formatMoney(Math.abs(summary.data.net))}`}
-              badge={summary.data.net >= 0 ? { text: "Profit", cls: "bg-basil-soft text-basil" } : { text: "Loss", cls: "bg-chili/10 text-chili" }}
-            />
+          <div className={cn("grid gap-3 transition-opacity sm:grid-cols-3 sm:gap-4", summary.loading && "opacity-60")}>
+            <StatCard label="Sales" icon={CircleDollarSign} value={summary.data.sales} format={moneyWhole} footer="Not counting cancelled orders" />
+            <StatCard label="Expenses" icon={Wallet} value={summary.data.total} format={moneyWhole} footer={`${summary.data.byTag.reduce((n, t) => n + t.count, 0)} entries`} />
+            <StatCard tone="navy" label={summary.data.net < 0 ? "Loss" : "Profit"} icon={PiggyBank} value={Math.abs(summary.data.net)} format={moneyWhole} footer="Sales minus expenses" />
           </div>
           <SpendByTag summary={summary.data} tagOf={tagOf} selected={tagFilter} onSelect={setTagFilter} />
         </>
       )}
 
-      <div className="mb-3 mt-8 flex items-center gap-2">
-        <h2 className="text-xl font-semibold">Entries</h2>
+      <div className="mt-8 mb-4 flex flex-wrap items-center gap-2">
+        <h2 className="mr-1 text-lg font-semibold">Entries</h2>
+        {list.data && (
+          <span className="text-sm text-muted-foreground">
+            {entries.length} · <span className="tabular">{money(entriesTotal)}</span>
+          </span>
+        )}
         {tagFilter !== null && (
           <button onClick={() => setTagFilter(null)} className="inline-flex items-center gap-1.5 rounded-full border bg-card px-2.5 py-0.5 text-sm">
             <span className="size-2.5 rounded-full" style={{ background: tagOf(tagFilter)?.color }} />
@@ -176,15 +145,28 @@ export function ExpensesPage() {
             <X className="size-3.5" aria-label="Clear tag filter" />
           </button>
         )}
+        <div className="flex gap-2 max-sm:w-full sm:ml-auto">
+          <SearchInput className="flex-1 sm:w-64" placeholder="Search entries" value={query} onChange={(e) => setQuery(e.target.value)} />
+          <Button variant="outline" onClick={exportCsv} disabled={entries.length === 0}>
+            <Download /> Export
+          </Button>
+        </div>
       </div>
-      {list.error && <ErrorNote>{list.error}</ErrorNote>}
-      {list.data && list.data.length === 0 ? (
-        <EmptyState title="No expenses in this period" action={<Button onClick={() => setDraft(newDraft())}>Add expense</Button>}>
+      {list.error && <ErrorNote onRetry={() => void list.reload()}>{list.error}</ErrorNote>}
+      {!list.data && list.loading && <TableSkeleton />}
+      {list.data && list.data.length > 0 && entries.length === 0 && (
+        <EmptyState title="No entries match" action={<Button variant="outline" onClick={() => setQuery("")}>Clear search</Button>}>
+          Search looks at who was paid, notes, tags and who added the entry.
+        </EmptyState>
+      )}
+      {list.data && list.data.length === 0 && (
+        <EmptyState title="No expenses in this period" icon={Wallet} action={<Button onClick={() => setDraft(newDraft())}>Add expense</Button>}>
           Record purchases and bills as they happen so your net profit stays accurate.
         </EmptyState>
-      ) : (
-        <div className="rounded-lg border bg-card">
-          <Table>
+      )}
+      {entries.length > 0 && (
+        <div className={cn("panel overflow-hidden transition-opacity", list.loading && "opacity-60")}>
+          <Table className="stack-table">
             <TableHeader>
               <TableRow>
                 <TableHead>Date</TableHead>
@@ -197,24 +179,26 @@ export function ExpensesPage() {
               </TableRow>
             </TableHeader>
             <TableBody>
-              {(list.data ?? []).map((e) => {
+              {entries.map((e) => {
                 const tag = tagOf(e.tagId);
                 return (
                   <TableRow key={e.id}>
-                    <TableCell className="tabular text-sm">{shortDate(e.spentOn)}</TableCell>
-                    <TableCell>
+                    <TableCell data-label="Date" className="tabular text-sm">{dayLabel(e.spentOn)}</TableCell>
+                    <TableCell data-label="Tag">
                       <span className="inline-flex items-center gap-1.5">
                         <span className="size-2.5 rounded-full" style={{ background: tag?.color ?? UNTAGGED }} />
                         {tag?.name ?? <span className="text-muted-foreground">Untagged</span>}
                       </span>
                     </TableCell>
-                    <TableCell className="max-w-72">
-                      <p className="truncate">{e.vendor ?? "—"}</p>
-                      {e.note && <p className="truncate text-xs text-muted-foreground">{e.note}</p>}
+                    <TableCell data-label="Paid to" className="max-w-72">
+                      <span className="min-w-0">
+                        <span className="block truncate font-medium">{e.vendor ?? "—"}</span>
+                        {e.note && <span className="block truncate text-xs text-muted-foreground">{e.note}</span>}
+                      </span>
                     </TableCell>
-                    <TableCell className="text-sm uppercase">{e.paymentMode ?? "—"}</TableCell>
-                    <TableCell className="text-sm text-muted-foreground">{e.addedBy ?? "—"}</TableCell>
-                    <TableCell className="tabular text-right font-medium">{formatMoney(e.amount)}</TableCell>
+                    <TableCell data-label="Paid by" className="text-sm uppercase">{e.paymentMode ?? "—"}</TableCell>
+                    <TableCell data-label="Added by" className="text-sm text-muted-foreground">{e.addedBy ?? "—"}</TableCell>
+                    <TableCell data-label="Amount" className="tabular text-right font-semibold">{money(e.amount)}</TableCell>
                     {isManager && (
                       <TableCell className="text-right">
                         <Button
@@ -228,7 +212,7 @@ export function ExpensesPage() {
                         >
                           <Pencil className="size-4" />
                         </Button>
-                        <Button size="icon" variant="ghost" className="size-8 text-chili" aria-label="Delete expense" onClick={() => remove(e)}>
+                        <Button size="icon" variant="ghost" className="size-8 text-danger-ink" aria-label="Delete expense" onClick={() => remove(e)}>
                           <Trash2 className="size-4" />
                         </Button>
                       </TableCell>
@@ -240,6 +224,7 @@ export function ExpensesPage() {
           </Table>
         </div>
       )}
+      {(list.data?.length ?? 0) >= LIST_LIMIT && <p className="mt-3 text-sm text-muted-foreground">Showing the latest {LIST_LIMIT} entries. Pick a shorter period to see the rest.</p>}
 
       <Dialog open={!!draft} onOpenChange={(o) => !o && setDraft(null)}>
         <DialogContent>
@@ -250,7 +235,7 @@ export function ExpensesPage() {
             <div className="grid gap-4">
               <div className="grid grid-cols-2 gap-3">
                 <FormField label="Amount (₹)" htmlFor="x-amount">
-                  <Input id="x-amount" autoFocus inputMode="decimal" className="font-mono text-lg" value={draft.amount} onChange={(e) => setDraft({ ...draft, amount: e.target.value.replace(/[^\d.]/g, "") })} />
+                  <Input id="x-amount" autoFocus inputMode="decimal" className="text-lg font-semibold tabular" value={draft.amount} onChange={(e) => setDraft({ ...draft, amount: cleanAmount(e.target.value) })} />
                 </FormField>
                 <FormField label="Date" htmlFor="x-date">
                   <Input id="x-date" type="date" max={todayIso()} value={draft.spentOn} onChange={(e) => setDraft({ ...draft, spentOn: e.target.value })} />
@@ -259,20 +244,12 @@ export function ExpensesPage() {
               <FormField label="Tag">
                 <div className="flex flex-wrap gap-1.5">
                   {(tags.data ?? []).map((t) => (
-                    <button
-                      key={t.id}
-                      type="button"
-                      onClick={() => setDraft({ ...draft, tagId: t.id })}
-                      className={cn(
-                        "inline-flex items-center gap-1.5 rounded-full border px-3 py-1 text-sm",
-                        draft.tagId === t.id ? "border-ink bg-ink text-white" : "bg-card hover:border-ink/40",
-                      )}
-                    >
-                      <span className="size-2.5 rounded-full" style={{ background: t.color }} />
+                    <Chip key={t.id} on={draft.tagId === t.id} onClick={() => setDraft({ ...draft, tagId: t.id })}>
+                      <ColorDot color={t.color} />
                       {t.name}
-                    </button>
+                    </Chip>
                   ))}
-                  <button type="button" onClick={() => setManagingTags(true)} className="rounded-full border border-dashed px-3 py-1 text-sm text-muted-foreground hover:text-foreground">
+                  <button type="button" onClick={() => setManagingTags(true)} className="min-h-9 rounded-full border border-dashed border-input px-3.5 py-1 text-sm sm:min-h-8 text-muted-foreground hover:text-foreground">
                     + New tag
                   </button>
                 </div>
@@ -284,18 +261,7 @@ export function ExpensesPage() {
                 <Input id="x-note" placeholder="Optional" value={draft.note} onChange={(e) => setDraft({ ...draft, note: e.target.value })} />
               </FormField>
               <FormField label="Paid by">
-                <div className="grid grid-cols-4 gap-1">
-                  {EXPENSE_PAYMENT_MODES.map((m) => (
-                    <button
-                      key={m}
-                      type="button"
-                      onClick={() => setDraft({ ...draft, paymentMode: m })}
-                      className={cn("rounded border py-1.5 text-sm uppercase", draft.paymentMode === m ? "border-ink bg-ink text-white" : "bg-card")}
-                    >
-                      {m}
-                    </button>
-                  ))}
-                </div>
+                <Segmented id="expense-payment" label="Paid by" value={draft.paymentMode} onChange={(paymentMode) => setDraft({ ...draft, paymentMode })} options={EXPENSE_PAYMENT_MODES.map((m) => ({ value: m, label: m === "upi" ? "UPI" : m[0]!.toUpperCase() + m.slice(1) }))} />
               </FormField>
             </div>
           )}
@@ -325,18 +291,6 @@ export function ExpensesPage() {
   );
 }
 
-function Stat({ label, value, badge }: { label: string; value: string; badge?: { text: string; cls: string } }) {
-  return (
-    <div className="px-5 py-4">
-      <p className="text-xs uppercase tracking-wider text-muted-foreground">{label}</p>
-      <p className="mt-1 flex items-center gap-2">
-        <span className="tabular text-2xl font-semibold">{value}</span>
-        {badge && <span className={cn("rounded-full px-2 py-0.5 text-xs font-semibold", badge.cls)}>{badge.text}</span>}
-      </p>
-    </div>
-  );
-}
-
 /** Part-to-whole: one stacked bar of spend by tag, with a labelled legend that doubles as the table view. */
 function SpendByTag({
   summary,
@@ -355,8 +309,9 @@ function SpendByTag({
   const hovered = hover === null ? null : rows[hover];
 
   return (
-    <section className="mt-6 rounded-lg border bg-card p-5">
-      <h2 className="text-lg font-semibold">Spend by tag</h2>
+    <Reveal className="panel mt-5 p-5">
+      <h2 className="font-semibold">Spend by tag</h2>
+      <p className="mt-0.5 text-xs text-muted-foreground">Pick a tag to see only its entries</p>
       <div className="relative mt-3">
         <div className="flex h-7 gap-[2px] overflow-hidden rounded" role="img" aria-label="Share of spend by tag">
           {rows.map((r, i) => (
@@ -369,15 +324,15 @@ function SpendByTag({
               onClick={() => r.tagId !== null && onSelect(selected === r.tagId ? null : r.tagId)}
               className={cn("h-full min-w-1 transition-opacity first:rounded-l last:rounded-r", selected !== null && selected !== r.tagId && "opacity-35")}
               style={{ flexGrow: r.total, flexBasis: 0, background: r.tag?.color ?? UNTAGGED }}
-              aria-label={`${r.tag?.name ?? "Untagged"}: ${formatMoney(r.total)}`}
+              aria-label={`${r.tag?.name ?? "Untagged"}: ${money(r.total)}`}
             />
           ))}
         </div>
         {hovered && (
-          <div className="pointer-events-none absolute top-9 z-10 rounded-md border bg-popover px-3 py-2 text-sm shadow-md" style={{ left: `${Math.min(80, rows.slice(0, hover!).reduce((s, r) => s + r.share, 0) * 100)}%` }}>
+          <div className="pointer-events-none absolute top-9 z-10 rounded-xl border bg-popover px-3 py-2 text-sm shadow-float" style={{ left: `${Math.min(80, rows.slice(0, hover!).reduce((s, r) => s + r.share, 0) * 100)}%` }}>
             <p className="font-semibold">{hovered.tag?.name ?? "Untagged"}</p>
             <p className="tabular">
-              {formatMoney(hovered.total)} · {(hovered.share * 100).toFixed(1)}%
+              {money(hovered.total)} · {(hovered.share * 100).toFixed(1)}%
             </p>
             <p className="text-xs text-muted-foreground">
               {hovered.count} {hovered.count === 1 ? "entry" : "entries"}
@@ -390,17 +345,17 @@ function SpendByTag({
           <button
             key={r.tagId ?? "none"}
             onClick={() => r.tagId !== null && onSelect(selected === r.tagId ? null : r.tagId)}
-            className={cn("flex items-center gap-2.5 border-b py-2 text-left text-sm last:border-0 hover:bg-muted/50", selected === r.tagId && "font-semibold")}
+            className={cn("flex min-h-10 items-center gap-2.5 rounded-lg px-2 text-left text-sm transition-colors hover:bg-muted", selected === r.tagId && "font-semibold")}
           >
             <span className="size-3 shrink-0 rounded-sm" style={{ background: r.tag?.color ?? UNTAGGED }} />
             <span className="flex-1">{r.tag?.name ?? "Untagged"}</span>
             <span className="text-xs text-muted-foreground">{r.count}×</span>
             <span className="tabular w-12 text-right text-muted-foreground">{Math.round(r.share * 100)}%</span>
-            <span className="tabular w-28 text-right">{formatMoney(r.total)}</span>
+            <span className="tabular w-28 text-right">{money(r.total)}</span>
           </button>
         ))}
       </div>
-    </section>
+    </Reveal>
   );
 }
 
@@ -443,7 +398,7 @@ function TagManager({
   }
 
   async function remove(t: ExpenseTag) {
-    if (!confirm(`Delete the ${t.name} tag? Its expenses stay, marked Untagged.`)) return;
+    if (!(await confirmAction({ title: `Delete the ${t.name} tag?`, description: "Its expenses stay, marked Untagged.", confirmLabel: "Delete tag", destructive: true }))) return;
     await api(`/expense-tags/${t.id}`, { method: "DELETE" }).catch((e) => toast.error(e.message));
     await onChanged();
   }
@@ -469,7 +424,7 @@ function TagManager({
                   <Button size="icon" variant="ghost" className="size-7" onClick={() => setEditing({ id: t.id, name: t.name })} aria-label={`Rename ${t.name}`}>
                     <Pencil className="size-3.5" />
                   </Button>
-                  <Button size="icon" variant="ghost" className="size-7 text-chili" onClick={() => remove(t)} aria-label={`Delete ${t.name}`}>
+                  <Button size="icon" variant="ghost" className="size-7 text-danger-ink" onClick={() => remove(t)} aria-label={`Delete ${t.name}`}>
                     <Trash2 className="size-3.5" />
                   </Button>
                 </>
@@ -481,13 +436,13 @@ function TagManager({
           <FormField label="New tag" htmlFor="t-name">
             <Input id="t-name" placeholder="e.g. Dairy" value={name} onChange={(e) => setName(e.target.value)} onKeyDown={(e) => e.key === "Enter" && name.trim() && add()} />
           </FormField>
-          <div className="flex gap-2">
+          <div className="flex flex-wrap gap-2.5">
             {TAG_COLORS.map((c) => (
               <button
                 key={c}
                 type="button"
                 onClick={() => setColor(c)}
-                className={cn("size-7 rounded-full ring-offset-2", color === c && "ring-2 ring-ink")}
+                className={cn("size-8 rounded-full ring-offset-2 transition-transform hover:scale-110", color === c && "ring-2 ring-navy")}
                 style={{ background: c }}
                 aria-label={`Colour ${c}`}
               />

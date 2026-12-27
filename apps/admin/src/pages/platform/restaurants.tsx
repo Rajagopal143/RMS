@@ -1,15 +1,16 @@
 import { useState } from "react";
-import { Plus } from "lucide-react";
+import { Building2, CalendarClock, CircleDollarSign, Plus, ShieldCheck } from "lucide-react";
 import { toast } from "sonner";
 import { Button } from "@workspace/ui/components/button";
 import { Input } from "@workspace/ui/components/input";
 import { NativeSelect, NativeSelectOption } from "@workspace/ui/components/native-select";
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from "@workspace/ui/components/dialog";
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@workspace/ui/components/table";
-import { cn } from "@workspace/ui/lib/utils";
-import { api, formatMoney, type Plan, type RestaurantSummary, type Subscription } from "@workspace/shared";
-import { useApi } from "../../lib/hooks";
-import { ErrorNote, FormField, PageHeader } from "../../components/bits";
+import { Stagger, StaggerItem } from "@workspace/ui/components/motion";
+import { api, money, moneyWhole, type Plan, type RestaurantSummary, type Subscription } from "@workspace/shared";
+import { useApi, usePersisted, useUrlAction } from "../../lib/hooks";
+import { confirmAction } from "../../lib/confirm";
+import { Chip, EmptyState, ErrorNote, FormField, PageHeader, Pill, SearchInput, StatCard, TableSkeleton } from "../../components/bits";
 
 interface Stats {
   restaurants: number;
@@ -26,13 +27,30 @@ function daysLeft(sub: Subscription | null) {
   return Math.ceil((new Date(sub.endsAt).getTime() - Date.now()) / 86_400_000);
 }
 
+const STANDING = {
+  active: { label: "Active", cls: "bg-success-soft text-success-ink" },
+  ending: { label: "Ending soon", cls: "bg-warning-soft text-warning-ink" },
+  expired: { label: "Expired", cls: "bg-danger-soft text-danger-ink" },
+  disabled: { label: "Disabled", cls: "bg-mist text-muted-foreground" },
+} as const;
+type Filter = keyof typeof STANDING | "all";
+
+function standing(r: RestaurantSummary): keyof typeof STANDING {
+  if (!r.isActive) return "disabled";
+  const left = daysLeft(r.subscription);
+  if (r.subscription?.status !== "active" || left === null || left <= 0) return "expired";
+  return left <= 7 ? "ending" : "active";
+}
+
 export function RestaurantsPage() {
-  const { data: list, error, reload } = useApi<RestaurantSummary[]>("/platform/restaurants");
+  const { data: list, error, loading, reload } = useApi<RestaurantSummary[]>("/platform/restaurants");
   const { data: plans } = useApi<Plan[]>("/platform/plans");
   const { data: stats, reload: reloadStats } = useApi<Stats>("/platform/stats");
   const [creating, setCreating] = useState<typeof blank | null>(null);
   const [selected, setSelected] = useState<RestaurantSummary | null>(null);
   const [busy, setBusy] = useState(false);
+  const [query, setQuery] = useState("");
+  const [filter, setFilter] = usePersisted<Filter>("restaurants.filter", "all", (v) => v === "all" || (typeof v === "string" && v in STANDING));
 
   const refresh = async () => {
     await Promise.all([reload(), reloadStats()]);
@@ -49,7 +67,7 @@ export function RestaurantsPage() {
           phone: creating.phone || null,
           address: creating.address || null,
           gstin: creating.gstin || null,
-          planId: Number(creating.planId),
+          planId: Number(planId),
           owner: { name: creating.ownerName, email: creating.ownerEmail, password: creating.ownerPassword },
         },
       });
@@ -64,75 +82,114 @@ export function RestaurantsPage() {
   }
 
   const activePlans = (plans ?? []).filter((p) => p.isActive);
+  const startCreating = () => setCreating({ ...blank, planId: activePlans[0] ? String(activePlans[0].id) : "" });
+  useUrlAction("new", startCreating);
+  // The form can open from a link before the plans arrive; pick the first one once they do.
+  const planId = creating?.planId || (activePlans[0] ? String(activePlans[0].id) : "");
+
+  const q = query.trim().toLowerCase();
+  const shown = (list ?? []).filter((r) => (filter === "all" || standing(r) === filter) && (!q || [r.name, r.address, r.phone, r.ownerName, r.ownerEmail].some((t) => t?.toLowerCase().includes(q))));
 
   return (
-    <div className="max-w-6xl">
+    <div>
       <PageHeader
         title="Restaurants"
         description="Every restaurant on your platform, with its owner login and subscription."
         actions={
-          <Button onClick={() => setCreating({ ...blank, planId: activePlans[0] ? String(activePlans[0].id) : "" })}>
+          <Button onClick={startCreating}>
             <Plus /> Add restaurant
           </Button>
         }
       />
       {stats && (
-        <div className="mb-6 grid grid-cols-2 gap-px overflow-hidden rounded-lg border bg-border lg:grid-cols-4 [&>*]:bg-card">
-          <Stat label="Restaurants" value={stats.restaurants} />
-          <Stat label="Active subscriptions" value={stats.active} />
-          <Stat label="Expiring in 7 days" value={stats.expiringSoon} tone={stats.expiringSoon ? "warn" : undefined} />
-          <Stat label="Subscription revenue" value={formatMoney(stats.revenue)} />
+        <Stagger className="mb-6 grid grid-cols-2 gap-3 sm:gap-4 lg:grid-cols-4">
+          <StaggerItem>
+            <StatCard tone="navy" label="Subscription revenue" icon={CircleDollarSign} value={stats.revenue} format={moneyWhole} footer="All periods, not counting cancelled" />
+          </StaggerItem>
+          <StaggerItem>
+            <StatCard label="Restaurants" icon={Building2} value={stats.restaurants} footer="On your platform" />
+          </StaggerItem>
+          <StaggerItem>
+            <StatCard label="Active" icon={ShieldCheck} value={stats.active} footer={`${stats.expired} expired`} />
+          </StaggerItem>
+          <StaggerItem>
+            <StatCard tone={stats.expiringSoon ? "warning" : "glass"} label="Ending in 7 days" icon={CalendarClock} value={stats.expiringSoon} footer={stats.expiringSoon ? "Remind them to renew" : "Nobody to chase"} />
+          </StaggerItem>
+        </Stagger>
+      )}
+      {error && <ErrorNote onRetry={() => void refresh()}>{error}</ErrorNote>}
+      <div className="mb-4 flex flex-wrap items-center gap-2">
+        <SearchInput className="w-full sm:w-72" placeholder="Search restaurant or owner" value={query} onChange={(e) => setQuery(e.target.value)} />
+        <div className="flex flex-wrap gap-1.5">
+          <Chip on={filter === "all"} onClick={() => setFilter("all")}>All</Chip>
+          {(Object.keys(STANDING) as (keyof typeof STANDING)[]).map((id) => (
+            <Chip key={id} on={filter === id} onClick={() => setFilter(id)}>{STANDING[id].label}</Chip>
+          ))}
+        </div>
+      </div>
+      {!list && loading && <TableSkeleton />}
+      {list && shown.length === 0 && (
+        list.length === 0 ? (
+          <EmptyState title="No restaurants yet" icon={Building2} action={<Button onClick={startCreating}>Add restaurant</Button>}>
+            Add your first restaurant to create its owner login.
+          </EmptyState>
+        ) : (
+          <EmptyState title="No restaurants match" icon={Building2} action={<Button variant="outline" onClick={() => { setQuery(""); setFilter("all"); }}>Clear filters</Button>} />
+        )
+      )}
+      {shown.length > 0 && (
+        <div className="panel overflow-hidden">
+          <Table className="stack-table">
+            <TableHeader>
+              <TableRow>
+                <TableHead>Restaurant</TableHead>
+                <TableHead>Owner login</TableHead>
+                <TableHead>Plan</TableHead>
+                <TableHead>Subscription</TableHead>
+                <TableHead />
+              </TableRow>
+            </TableHeader>
+            <TableBody>
+              {shown.map((r) => {
+                const left = daysLeft(r.subscription);
+                const state = standing(r);
+                return (
+                  <TableRow key={r.id}>
+                    <TableCell data-primary>
+                      <span>
+                        <span className="block font-semibold">{r.name}</span>
+                        <span className="block text-xs text-muted-foreground">{r.address}</span>
+                      </span>
+                    </TableCell>
+                    <TableCell data-label="Owner">
+                      <span>
+                        {r.ownerName}
+                        <span className="block text-xs text-muted-foreground">{r.ownerEmail}</span>
+                      </span>
+                    </TableCell>
+                    <TableCell data-label="Plan">{r.subscription?.planName ?? "—"}</TableCell>
+                    <TableCell data-label="Subscription">
+                      <span className="inline-flex flex-wrap items-center justify-end gap-2">
+                        <Pill className={STANDING[state].cls}>{STANDING[state].label}</Pill>
+                        {(state === "active" || state === "ending") && (
+                          <span className="text-xs text-muted-foreground">
+                            {left} {left === 1 ? "day" : "days"} left
+                          </span>
+                        )}
+                      </span>
+                    </TableCell>
+                    <TableCell className="text-right">
+                      <Button size="sm" variant="outline" className="max-sm:mt-1 max-sm:w-full" onClick={() => setSelected(r)}>
+                        Manage
+                      </Button>
+                    </TableCell>
+                  </TableRow>
+                );
+              })}
+            </TableBody>
+          </Table>
         </div>
       )}
-      {error && <ErrorNote>{error}</ErrorNote>}
-      <div className="rounded-lg border bg-card">
-        <Table>
-          <TableHeader>
-            <TableRow>
-              <TableHead>Restaurant</TableHead>
-              <TableHead>Owner login</TableHead>
-              <TableHead>Plan</TableHead>
-              <TableHead>Subscription</TableHead>
-              <TableHead />
-            </TableRow>
-          </TableHeader>
-          <TableBody>
-            {(list ?? []).map((r) => {
-              const left = daysLeft(r.subscription);
-              const live = r.subscription?.status === "active" && left !== null && left > 0;
-              return (
-                <TableRow key={r.id} className={cn(!r.isActive && "opacity-50")}>
-                  <TableCell>
-                    <p className="font-medium">{r.name}</p>
-                    <p className="text-xs text-muted-foreground">{r.address}</p>
-                  </TableCell>
-                  <TableCell className="text-sm">
-                    {r.ownerName}
-                    <p className="text-xs text-muted-foreground">{r.ownerEmail}</p>
-                  </TableCell>
-                  <TableCell>{r.subscription?.planName ?? "—"}</TableCell>
-                  <TableCell>
-                    {!r.isActive ? (
-                      <span className="text-sm text-muted-foreground">Restaurant disabled</span>
-                    ) : live ? (
-                      <span className={cn("text-sm", left! <= 7 && "font-semibold text-chili")}>
-                        {left} days left
-                      </span>
-                    ) : (
-                      <span className="rounded-full bg-chili/10 px-2 py-0.5 text-xs font-semibold text-chili">Expired</span>
-                    )}
-                  </TableCell>
-                  <TableCell className="text-right">
-                    <Button size="sm" variant="outline" onClick={() => setSelected(r)}>
-                      Manage
-                    </Button>
-                  </TableCell>
-                </TableRow>
-              );
-            })}
-          </TableBody>
-        </Table>
-      </div>
 
       <Dialog open={!!creating} onOpenChange={(o) => !o && setCreating(null)}>
         <DialogContent className="sm:max-w-xl">
@@ -142,7 +199,7 @@ export function RestaurantsPage() {
           </DialogHeader>
           {creating && (
             <div className="grid gap-4">
-              <div className="grid grid-cols-2 gap-3">
+              <div className="grid gap-4 sm:grid-cols-2">
                 <FormField label="Restaurant name" htmlFor="c-name">
                   <Input id="c-name" autoFocus value={creating.name} onChange={(e) => setCreating({ ...creating, name: e.target.value })} />
                 </FormField>
@@ -153,22 +210,22 @@ export function RestaurantsPage() {
               <FormField label="Address" htmlFor="c-addr">
                 <Input id="c-addr" value={creating.address} onChange={(e) => setCreating({ ...creating, address: e.target.value })} />
               </FormField>
-              <div className="grid grid-cols-2 gap-3">
+              <div className="grid gap-4 sm:grid-cols-2">
                 <FormField label="GSTIN" htmlFor="c-gst">
-                  <Input id="c-gst" className="font-mono uppercase" value={creating.gstin} onChange={(e) => setCreating({ ...creating, gstin: e.target.value.toUpperCase() })} />
+                  <Input id="c-gst" className="uppercase" value={creating.gstin} onChange={(e) => setCreating({ ...creating, gstin: e.target.value.toUpperCase() })} />
                 </FormField>
                 <FormField label="Plan" htmlFor="c-plan">
-                  <NativeSelect id="c-plan" className="w-full" value={creating.planId} onChange={(e) => setCreating({ ...creating, planId: e.target.value })}>
+                  <NativeSelect id="c-plan" className="w-full" value={planId} onChange={(e) => setCreating({ ...creating, planId: e.target.value })}>
                     {activePlans.map((p) => (
                       <NativeSelectOption key={p.id} value={p.id}>
-                        {p.name} · {formatMoney(p.price)} / {p.durationDays} days
+                        {p.name} · {money(p.price)} / {p.durationDays} days
                       </NativeSelectOption>
                     ))}
                   </NativeSelect>
                 </FormField>
               </div>
-              <p className="border-t pt-3 text-xs font-semibold uppercase tracking-wider text-muted-foreground">Owner login</p>
-              <div className="grid grid-cols-2 gap-3">
+              <p className="border-t pt-4 text-sm font-semibold">Owner login</p>
+              <div className="grid gap-4 sm:grid-cols-2">
                 <FormField label="Owner name" htmlFor="c-oname">
                   <Input id="c-oname" value={creating.ownerName} onChange={(e) => setCreating({ ...creating, ownerName: e.target.value })} />
                 </FormField>
@@ -187,7 +244,7 @@ export function RestaurantsPage() {
             </Button>
             <Button
               onClick={create}
-              disabled={busy || !creating?.name.trim() || !creating?.planId || !creating?.ownerEmail || (creating?.ownerPassword.length ?? 0) < 6 || !creating?.ownerName}
+              disabled={busy || !creating?.name.trim() || !planId || !creating?.ownerEmail || (creating?.ownerPassword.length ?? 0) < 6 || !creating?.ownerName}
             >
               Add restaurant
             </Button>
@@ -244,7 +301,7 @@ function ManageDialog({
             <NativeSelect className="w-full" value={planId} onChange={(e) => setPlanId(e.target.value)} aria-label="Plan">
               {plans.map((p) => (
                 <NativeSelectOption key={p.id} value={p.id}>
-                  {p.name} · {formatMoney(p.price)} / {p.durationDays} days
+                  {p.name} · {money(p.price)} / {p.durationDays} days
                 </NativeSelectOption>
               ))}
             </NativeSelect>
@@ -263,7 +320,7 @@ function ManageDialog({
           <p className="text-xs text-muted-foreground">The new period starts when the current one ends, or today if it has already expired.</p>
         </section>
 
-        <section className="max-h-52 overflow-y-auto rounded-md border">
+        <section className="scroll-thin max-h-52 overflow-y-auto rounded-xl border">
           <Table>
             <TableHeader>
               <TableRow>
@@ -280,14 +337,17 @@ function ManageDialog({
                   <TableCell>{s.planName}</TableCell>
                   <TableCell className="tabular text-xs">{new Date(s.startsAt).toLocaleDateString("en-IN")}</TableCell>
                   <TableCell className="tabular text-xs">{new Date(s.endsAt).toLocaleDateString("en-IN")}</TableCell>
-                  <TableCell className="tabular text-right">{formatMoney(s.amount)}</TableCell>
+                  <TableCell className="tabular text-right">{money(s.amount)}</TableCell>
                   <TableCell className="text-right">
                     {s.status === "active" && new Date(s.endsAt) > new Date() ? (
                       <Button
                         size="sm"
                         variant="ghost"
-                        className="text-chili"
-                        onClick={() => confirm("Cancel this period? If it's the current one, the restaurant loses access.") && run(() => api(`/platform/subscriptions/${s.id}/cancel`, { method: "POST" }), "Period cancelled")}
+                        className="text-danger-ink"
+                        onClick={async () => {
+                          const ok = await confirmAction({ title: "Cancel this period?", description: "If it's the current one, the restaurant loses access straight away.", confirmLabel: "Cancel period", cancelLabel: "Keep period", destructive: true });
+                          if (ok) await run(() => api(`/platform/subscriptions/${s.id}/cancel`, { method: "POST" }), "Period cancelled");
+                        }}
                       >
                         Cancel
                       </Button>
@@ -301,7 +361,7 @@ function ManageDialog({
           </Table>
         </section>
 
-        <section className="grid grid-cols-2 gap-4 border-t pt-4">
+        <section className="grid gap-5 border-t pt-5 sm:grid-cols-2">
           <FormField label="Reset owner password" htmlFor="m-pass">
             <div className="flex gap-2">
               <Input id="m-pass" placeholder="New password" value={password} onChange={(e) => setPassword(e.target.value)} />
@@ -317,13 +377,14 @@ function ManageDialog({
           <FormField label="Access" hint="Disabling signs out everyone at this restaurant.">
             <Button
               variant={isActive ? "outline" : "default"}
-              className={isActive ? "text-chili" : ""}
-              onClick={() =>
-                run(async () => {
+              className={isActive ? "text-danger-ink" : ""}
+              onClick={async () => {
+                if (isActive && !(await confirmAction({ title: `Disable ${restaurant.name}?`, description: "Everyone who works there is locked out until you enable it again.", confirmLabel: "Disable restaurant", destructive: true }))) return;
+                await run(async () => {
                   await api(`/platform/restaurants/${restaurant.id}`, { method: "PATCH", body: { isActive: !isActive } });
                   setIsActive(!isActive);
-                }, isActive ? "Restaurant disabled" : "Restaurant enabled")
-              }
+                }, isActive ? "Restaurant disabled" : "Restaurant enabled");
+              }}
             >
               {isActive ? "Disable restaurant" : "Enable restaurant"}
             </Button>
@@ -331,14 +392,5 @@ function ManageDialog({
         </section>
       </DialogContent>
     </Dialog>
-  );
-}
-
-function Stat({ label, value, tone }: { label: string; value: string | number; tone?: "warn" }) {
-  return (
-    <div className="px-5 py-4">
-      <p className="text-xs uppercase tracking-wider text-muted-foreground">{label}</p>
-      <p className={cn("tabular mt-1 text-2xl font-semibold", tone === "warn" && "text-chili")}>{value}</p>
-    </div>
   );
 }
