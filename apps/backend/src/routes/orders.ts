@@ -250,6 +250,7 @@ ordersRouter.get("/orders", requireRole("owner", "manager", "cashier"), async (r
     z.object({
       status: z.enum([...boardStatuses, "active"]).optional(),
       date: z.string().regex(/^\d{4}-\d{2}-\d{2}$/).optional(),
+      limit: z.coerce.number().int().min(1).max(200).default(200),
     }),
     req.query,
   );
@@ -265,7 +266,7 @@ ordersRouter.get("/orders", requireRole("owner", "manager", "cashier"), async (r
     .from(orders)
     .where(and(...conds))
     .orderBy(desc(orders.createdAt))
-    .limit(200);
+    .limit(q.limit);
   res.json(await withItems(rows));
 });
 
