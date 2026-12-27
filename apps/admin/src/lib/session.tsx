@@ -1,3 +1,4 @@
+/* eslint-disable react-refresh/only-export-components -- each provider lives beside its hook */
 import { createContext, useCallback, useContext, useEffect, useState, type ReactNode } from "react";
 import {
   api,
@@ -89,10 +90,14 @@ export function BootstrapProvider({ children }: { children: ReactNode }) {
     }
   }, []);
   useEffect(() => {
+    // eslint-disable-next-line react-hooks/set-state-in-effect -- loading data for this screen is the point of this effect
     void reload();
   }, [reload]);
   return <BootstrapContext.Provider value={{ data, error, reload }}>{children}</BootstrapContext.Provider>;
 }
+
+/** The setup data if this part of the app has it; platform pages don't. */
+export const useOptionalBootstrap = () => useContext(BootstrapContext);
 
 export function useBootstrap() {
   const ctx = useContext(BootstrapContext);

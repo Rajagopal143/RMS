@@ -1,7 +1,9 @@
 import { useEffect } from "react";
+import { useNavigate } from "react-router";
 import { toast } from "sonner";
 import { api, type Order, type RealtimeEvent } from "@workspace/shared";
-import { useBootstrap } from "../lib/session";
+import { useBootstrap, useSession } from "../lib/session";
+import { addNotification, openNotifications, type Note } from "../lib/notifications";
 import { useRealtime } from "../lib/hooks";
 import { autoPrintWaiterKot, printOrder } from "../lib/print";
 
@@ -22,6 +24,21 @@ function notify(title: string, body: string) {
  */
 export function RealtimeAlerts() {
   const { data: setup } = useBootstrap();
+  const { user } = useSession();
+  const navigate = useNavigate();
+  const userId = user?.id;
+
+  useEffect(() => {
+    if (userId !== undefined) openNotifications(userId);
+  }, [userId]);
+
+  /** Toast now, system notification if the window is hidden, and a line in the notification centre. */
+  function alert(tone: Note["tone"], title: string, body: string, to: string) {
+    const show = tone === "success" ? toast.success : toast.info;
+    show(title, { description: body, action: { label: "Open", onClick: () => navigate(to) } });
+    notify(title, body);
+    addNotification({ tone, title, body, to });
+  }
 
   useEffect(() => {
     if ("Notification" in window && window.isSecureContext && Notification.permission === "default") {
@@ -30,13 +47,13 @@ export function RealtimeAlerts() {
   }, []);
 
   useRealtime(async (e: RealtimeEvent) => {
+    const orderLink = `/orders?order=${e.orderId}`;
     const where = e.tableName ? `Table ${e.tableName}` : `Order #${e.orderNo}`;
 
     if (e.source === "waiter" && (e.type === "order.created" || e.type === "items.added")) {
       const count = e.itemIds?.length ?? 0;
       const title = `${where}: ${e.type === "order.created" ? "new order" : "more items"}`;
-      toast.info(title, { description: `${count} ${count === 1 ? "item" : "items"} sent to the kitchen` });
-      notify(title, `${count} ${count === 1 ? "item" : "items"} sent to the kitchen`);
+      alert("info", title, `${count} ${count === 1 ? "item" : "items"} sent to the kitchen`, orderLink);
       if (autoPrintWaiterKot() && setup && e.itemIds?.length) {
         try {
           const order = await api<Order>(`/orders/${e.orderId}`);
@@ -50,11 +67,10 @@ export function RealtimeAlerts() {
     }
 
     if (e.type === "order.updated" && e.status === "served") {
-      toast.success(`${where} is ready for the bill`, { description: "Everything's been served. Settle it from Tables." });
-      notify(`${where} is ready for the bill`, "Everything's been served.");
+      const table = setup?.tables.find((t) => t.name === e.tableName);
+      alert("success", `${where} is ready for the bill`, "Everything's been served. Settle it from Tables.", table ? `/tables?table=${table.id}` : "/tables");
     } else if (e.type === "order.updated" && e.status === "packing") {
-      toast.success(`${where} is ready to pack`);
-      notify(`${where} is ready to pack`, "Every food is cooked.");
+      alert("success", `${where} is ready to pack`, "Every food is cooked.", orderLink);
     }
   });
 
