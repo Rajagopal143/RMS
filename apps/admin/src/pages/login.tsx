@@ -1,4 +1,5 @@
 import { useState, type FormEvent } from "react";
+import { Link } from "react-router";
 import { ArrowRight, BarChart3, ChefHat, Eye, EyeOff, LayoutGrid } from "lucide-react";
 import { Logo } from "@workspace/ui/components/brand";
 import { Button } from "@workspace/ui/components/button";
@@ -115,6 +116,12 @@ export function LoginPage() {
                 {busy ? "Signing in…" : "Sign in"} {!busy && <ArrowRight />}
               </Button>
             </form>
+            <p className="mt-6 text-center text-sm text-muted-foreground">
+              New to RMS?{" "}
+              <Link to="/welcome" className="font-semibold text-royal underline-offset-4 hover:underline">
+                See what it does
+              </Link>
+            </p>
           </StaggerItem>
         </Stagger>
       </section>

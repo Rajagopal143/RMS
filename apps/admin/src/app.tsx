@@ -1,5 +1,5 @@
-import { lazy } from "react";
-import { HashRouter, Navigate, Outlet, Route, Routes } from "react-router";
+import { lazy, Suspense } from "react";
+import { HashRouter, Navigate, Outlet, Route, Routes, useLocation } from "react-router";
 import { Toaster } from "@workspace/ui/components/sonner";
 import { BootstrapProvider, SessionProvider, useSession } from "./lib/session";
 import { MotionRoot } from "@workspace/ui/components/motion";
@@ -13,6 +13,7 @@ import { TablesPage } from "./pages/tables";
 import type { Role } from "@workspace/shared";
 
 // Service pages load with the app so the counter never waits; the rest load when first opened.
+const WelcomePage = lazy(() => import("./pages/welcome").then((m) => ({ default: m.WelcomePage })));
 const DashboardPage = lazy(() => import("./pages/dashboard").then((m) => ({ default: m.DashboardPage })));
 const MenuPage = lazy(() => import("./pages/menu").then((m) => ({ default: m.MenuPage })));
 const PrintersPage = lazy(() => import("./pages/printers").then((m) => ({ default: m.PrintersPage })));
@@ -39,13 +40,21 @@ function Home() {
 
 function Routed() {
   const { user, checking } = useSession();
-  if (checking) {
+  const { pathname } = useLocation();
+  const loading = (
+    <div className="navy-ground grid min-h-svh place-items-center" role="status" aria-label="Loading">
+      <Logo className="size-14 animate-pulse rounded-2xl" />
+    </div>
+  );
+  // Public: shown without waiting for the server or a session.
+  if (pathname === "/welcome") {
     return (
-      <div className="navy-ground grid min-h-svh place-items-center" role="status" aria-label="Loading">
-        <Logo className="size-14 animate-pulse rounded-2xl" />
-      </div>
+      <Suspense fallback={loading}>
+        <WelcomePage />
+      </Suspense>
     );
   }
+  if (checking) return loading;
   return (
     <Routes>
       <Route path="/login" element={user ? <Navigate to="/" replace /> : <LoginPage />} />
