@@ -1,52 +1,86 @@
 /*
- * RMS theme, layered on top of the shadcn tokens in @workspace/ui.
- * Steel-and-ticket palette: cool pass-counter greys, ink text, turmeric accent,
- * and thermal-paper tickets set in a monospace face.
+ * RMS design system, layered on top of the shadcn tokens in @workspace/ui.
+ *
+ * Deep navy structure, royal blue for action, teal as the accent, on a soft neutral ground.
+ * Green, amber and red are reserved for state and never used as decoration.
+ * The torn-paper ticket stays: it is what an order looks like in a restaurant.
  */
 
 @theme {
-  --font-display: "Bricolage Grotesque Variable", "Bricolage Grotesque", ui-sans-serif, system-ui, sans-serif;
+  --font-display: "Figtree Variable", "Figtree", ui-sans-serif, system-ui, sans-serif;
   --font-sans: "Figtree Variable", "Figtree", ui-sans-serif, system-ui, sans-serif;
   --font-mono: "JetBrains Mono Variable", "JetBrains Mono", ui-monospace, Menlo, monospace;
 
-  --color-steel: #e6e8e3;
-  --color-ink: #16191d;
-  --color-turmeric: #f2a900;
-  --color-turmeric-soft: #fff3cf;
-  --color-basil: #2f7d4e;
-  --color-basil-soft: #dff0e5;
-  --color-chili: #c8352b;
+  /* Structure */
+  --color-navy: #0b1530;
+  --color-navy-deep: #070e21;
+  --color-navy-raised: #142145;
+  --color-mist: #eaeef6;
+
+  /* Brand */
+  --color-royal: #2350e0;
+  --color-royal-strong: #1b3fb8;
+  --color-royal-soft: #e9effe;
+  --color-teal: #0d9488;
+  --color-teal-bright: #2dd4bf;
+  --color-teal-soft: #dcf5f1;
+
+  /* State. The plain step is for marks and fills, -ink for text on white or on -soft. */
+  --color-success: #0f9f6e;
+  --color-success-ink: #08704c;
+  --color-success-soft: #def5eb;
+  --color-warning: #f0a318;
+  --color-warning-ink: #8a5200;
+  --color-warning-soft: #fdf1d8;
+  --color-danger: #d92d3a;
+  --color-danger-ink: #b01e2b;
+  --color-danger-soft: #fde8e9;
+
   --color-ticket: #ffffff;
+
+  /* Elevation: tinted with the navy so shadows sit in the same light as the page. */
+  --shadow-card: 0 1px 2px rgb(11 21 48 / 0.04), 0 4px 16px -6px rgb(11 21 48 / 0.08);
+  --shadow-lift: 0 2px 4px rgb(11 21 48 / 0.05), 0 18px 36px -14px rgb(11 21 48 / 0.22);
+  --shadow-float: 0 4px 10px rgb(11 21 48 / 0.08), 0 28px 64px -18px rgb(11 21 48 / 0.38);
+
+  --ease-out-soft: cubic-bezier(0.22, 0.8, 0.28, 1);
 }
 
 :root {
-  --radius: 0.5rem;
-  --background: #f3f4f1;
-  --foreground: #16191d;
+  color-scheme: light;
+  --radius: 0.75rem;
+  --background: #f5f7fb;
+  --foreground: #111b33;
   --card: #ffffff;
-  --card-foreground: #16191d;
+  --card-foreground: #111b33;
   --popover: #ffffff;
-  --popover-foreground: #16191d;
-  --primary: #16191d;
+  --popover-foreground: #111b33;
+  --primary: #2350e0;
   --primary-foreground: #ffffff;
-  --secondary: #e6e8e3;
-  --secondary-foreground: #16191d;
-  --muted: #e9ebe6;
-  --muted-foreground: #5d636b;
-  --accent: #fff3cf;
-  --accent-foreground: #16191d;
-  --destructive: #c8352b;
-  --border: #d9dcd5;
-  --input: #cfd3cb;
-  --ring: #f2a900;
-  --sidebar: #16191d;
-  --sidebar-foreground: #c9cdd2;
+  --secondary: #eaeef6;
+  --secondary-foreground: #111b33;
+  --muted: #eef1f7;
+  --muted-foreground: #586381;
+  --accent: #e9effe;
+  --accent-foreground: #111b33;
+  --destructive: #d92d3a;
+  --border: #e0e5ef;
+  --input: #cdd5e4;
+  --ring: #5b82f5;
+  --sidebar: #0b1530;
+  --sidebar-foreground: #aab6d3;
+}
+
+html {
+  scroll-padding-top: 5rem;
 }
 
 body {
   font-family: var(--font-sans);
   background: var(--background);
   -webkit-font-smoothing: antialiased;
+  text-rendering: optimizeLegibility;
+  -webkit-tap-highlight-color: transparent;
 }
 
 h1,
@@ -54,26 +88,201 @@ h2,
 h3,
 .font-display {
   font-family: var(--font-display);
-  letter-spacing: -0.02em;
+  letter-spacing: -0.021em;
 }
 
-/* Numbers that must line up: prices, order numbers, timers. */
+/* Numbers that must line up in columns: prices, order numbers, timers. */
 .tabular {
-  font-family: var(--font-mono);
   font-variant-numeric: tabular-nums;
 }
 
-/* ---- The ticket: the one signature element, used for KOTs, bills and packing slips ---- */
+/* iOS zooms the page when a focused field's text is under 16px. */
+@media (pointer: coarse) {
+  input:not([type="checkbox"]):not([type="radio"]),
+  select,
+  textarea {
+    font-size: 16px !important;
+  }
+}
+
+/* ---- Surfaces ---- */
+/* In the components layer, so a utility on the element (a ring, a border colour) wins. */
+@layer components {
+  /* Layered wash behind the app. Fixed and painted once, so scrolling stays cheap. */
+  .app-ground::before {
+    content: "";
+    position: fixed;
+    inset: 0;
+    z-index: -1;
+    pointer-events: none;
+    background:
+      radial-gradient(60rem 34rem at 88% -12%, rgb(35 80 224 / 0.11), transparent 62%),
+      radial-gradient(46rem 30rem at 18% -14%, rgb(45 212 191 / 0.12), transparent 60%),
+      var(--background);
+  }
+
+  /* Navy ground for the sidebar, sign-in and kitchen screens. */
+  .navy-ground {
+    background:
+      radial-gradient(38rem 26rem at 110% -10%, rgb(35 80 224 / 0.38), transparent 65%),
+      radial-gradient(30rem 24rem at -20% 105%, rgb(13 148 136 / 0.28), transparent 65%),
+      linear-gradient(180deg, var(--color-navy), var(--color-navy-deep));
+  }
+
+  /* Standard content panel. Nearly opaque so text contrast never depends on what is behind it. */
+  .panel {
+    border: 1px solid var(--border);
+    border-radius: 1rem;
+    background: var(--card);
+    box-shadow: var(--shadow-card);
+  }
+
+  /* Glass: only for things that float over content (top bar, dialogs, menus) and headline cards. */
+  .glass {
+    background: rgb(255 255 255 / 0.84);
+    backdrop-filter: blur(18px) saturate(1.5);
+    -webkit-backdrop-filter: blur(18px) saturate(1.5);
+  }
+
+  .glass-navy {
+    background: rgb(11 21 48 / 0.92);
+    backdrop-filter: blur(18px) saturate(1.4);
+    -webkit-backdrop-filter: blur(18px) saturate(1.4);
+  }
+
+  /* Glass card with a hairline gradient edge. */
+  .glass-card {
+    position: relative;
+    border-radius: 1rem;
+    border: 1px solid transparent;
+    background:
+      linear-gradient(180deg, rgb(255 255 255 / 0.94), rgb(255 255 255 / 0.82)) padding-box,
+      linear-gradient(140deg, rgb(35 80 224 / 0.32), rgb(224 229 239 / 0.9) 38%, rgb(13 148 136 / 0.28)) border-box;
+    box-shadow: var(--shadow-card);
+  }
+
+  @supports not (backdrop-filter: blur(1px)) {
+    .glass {
+      background: #ffffff;
+    }
+    .glass-navy {
+      background: var(--color-navy);
+    }
+  }
+
+  @media (prefers-reduced-transparency: reduce) {
+    .glass,
+    .glass-card {
+      background: #ffffff;
+      border-color: var(--border);
+      backdrop-filter: none;
+    }
+    .glass-navy {
+      background: var(--color-navy);
+      backdrop-filter: none;
+    }
+  }
+
+  /* Cards that can be clicked. Pointer devices only, so taps don't leave a stuck hover. */
+  .lift {
+    transition:
+      transform 220ms var(--ease-out-soft),
+      box-shadow 220ms var(--ease-out-soft),
+      border-color 160ms;
+  }
+  @media (hover: hover) {
+    .lift:hover:not(:disabled) {
+      transform: translateY(-2px);
+      border-color: rgb(35 80 224 / 0.35);
+      box-shadow: var(--shadow-lift);
+    }
+  }
+  .lift:active:not(:disabled) {
+    transform: scale(0.985);
+  }
+}
+
+/* ---- Loading ---- */
+@keyframes shimmer {
+  to {
+    background-position: -200% 0;
+  }
+}
+.shimmer {
+  background: linear-gradient(100deg, #e6ebf4 30%, #f4f6fb 50%, #e6ebf4 70%);
+  background-size: 200% 100%;
+  animation: shimmer 1.5s linear infinite;
+}
+
+/* ---- Tables become stacked cards on phones. Give each cell a data-label. ---- */
+@media (max-width: 639px) {
+  .stack-table thead {
+    position: absolute;
+    width: 1px;
+    height: 1px;
+    overflow: hidden;
+    clip-path: inset(50%);
+  }
+  .stack-table tbody,
+  .stack-table tr,
+  .stack-table td {
+    display: block;
+    width: 100%;
+  }
+  .stack-table tr {
+    padding: 0.75rem 1rem;
+  }
+  .stack-table td {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 1rem;
+    max-width: none;
+    padding: 0.25rem 0;
+    text-align: right;
+    white-space: normal;
+  }
+  .stack-table td[data-label]::before {
+    content: attr(data-label);
+    flex-shrink: 0;
+    color: var(--muted-foreground);
+    font-size: 0.8125rem;
+    font-weight: 400;
+    text-transform: none;
+  }
+  .stack-table td[data-primary] {
+    justify-content: flex-start;
+    text-align: left;
+    font-size: 1rem;
+  }
+  .stack-table td:not([data-label]):not([data-primary]) {
+    justify-content: flex-end;
+  }
+  .stack-table td:empty {
+    display: none;
+  }
+}
+
+.scrollbar-none {
+  scrollbar-width: none;
+}
+.scrollbar-none::-webkit-scrollbar {
+  display: none;
+}
+.scroll-thin {
+  scrollbar-width: thin;
+  scrollbar-color: rgb(88 99 129 / 0.35) transparent;
+}
+
+/* ---- The ticket: KOTs, table bills and packing slips ---- */
 .ticket {
   position: relative;
   background: var(--color-ticket);
-  color: var(--color-ink);
-  font-family: var(--font-mono);
+  color: var(--foreground);
   font-size: 0.875rem;
-  border-top: 6px solid var(--ticket-accent, var(--color-ink));
-  box-shadow:
-    0 1px 0 rgb(0 0 0 / 0.04),
-    0 10px 24px -14px rgb(22 25 29 / 0.45);
+  border-top: 5px solid var(--ticket-accent, var(--color-navy));
+  border-radius: 0.625rem 0.625rem 0 0;
+  box-shadow: var(--shadow-card);
   /* Torn thermal-paper bottom edge. */
   --tear: 7px;
   padding-bottom: calc(var(--tear) + 0.25rem);
@@ -84,25 +293,12 @@ h3,
 
 .ticket-rule {
   border: 0;
-  border-top: 1px dashed rgb(22 25 29 / 0.35);
-}
-
-/* Hanging-rail clip at the top of each kitchen ticket. */
-.ticket-clip::before {
-  content: "";
-  position: absolute;
-  top: -14px;
-  left: 50%;
-  width: 44px;
-  height: 10px;
-  transform: translateX(-50%);
-  border-radius: 3px 3px 0 0;
-  background: linear-gradient(#9aa0a6, #6b7178);
+  border-top: 1px dashed rgb(17 27 51 / 0.28);
 }
 
 @keyframes ticket-drop {
   from {
-    transform: translateY(-18px) rotate(-1.5deg);
+    transform: translateY(-14px);
     opacity: 0;
   }
   to {
@@ -110,18 +306,41 @@ h3,
     opacity: 1;
   }
 }
-
 .ticket-new {
-  animation: ticket-drop 420ms cubic-bezier(0.2, 0.9, 0.3, 1.2);
+  animation: ticket-drop 420ms var(--ease-out-soft);
+}
+
+@keyframes live-ping {
+  70%,
+  100% {
+    transform: scale(2.4);
+    opacity: 0;
+  }
+}
+.live-ping {
+  animation: live-ping 2s var(--ease-out-soft) infinite;
 }
 
 @media (prefers-reduced-motion: reduce) {
-  .ticket-new {
-    animation: none;
+  *,
+  ::before,
+  ::after {
+    animation-duration: 0.01ms !important;
+    animation-iteration-count: 1 !important;
+    transition-duration: 0.01ms !important;
+    scroll-behavior: auto !important;
   }
 }
 
 :focus-visible {
   outline: 2px solid var(--ring);
   outline-offset: 2px;
+}
+.navy-ground :focus-visible,
+.glass-navy :focus-visible {
+  outline-color: var(--color-teal-bright);
+}
+/* The search box fills its dialog, so the caret is focus indication enough. */
+[data-slot="command-input"]:focus-visible {
+  outline: none;
 }

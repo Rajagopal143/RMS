@@ -14,7 +14,7 @@ function createWindow() {
     minWidth: 1100,
     minHeight: 720,
     title: "RMS Admin",
-    backgroundColor: "#F3F4F1",
+    backgroundColor: "#f5f7fb",
     webPreferences: {
       preload: path.join(__dirname, "preload.cjs"),
       contextIsolation: true,

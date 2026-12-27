@@ -194,6 +194,17 @@ export function formatMoney(paise: number, symbol = "₹"): string {
   return `${symbol}${(paise / 100).toFixed(2)}`;
 }
 
+const inr = new Intl.NumberFormat("en-IN", { style: "currency", currency: "INR", minimumFractionDigits: 2 });
+const inrWhole = new Intl.NumberFormat("en-IN", { style: "currency", currency: "INR", maximumFractionDigits: 0 });
+const inrCompact = new Intl.NumberFormat("en-IN", { style: "currency", currency: "INR", notation: "compact", maximumFractionDigits: 1 });
+
+/** Paise for screens, with Indian digit grouping: ₹1,23,456.00. Receipts keep `formatMoney`. */
+export const money = (paise: number) => inr.format(paise / 100);
+/** Whole rupees, for headline figures: ₹1,23,456. */
+export const moneyWhole = (paise: number) => inrWhole.format(paise / 100);
+/** For chart axes: ₹1.2L. */
+export const moneyCompact = (paise: number) => inrCompact.format(paise / 100);
+
 export const EXPENSE_PAYMENT_MODES = ["cash", "upi", "card", "bank"] as const;
 export type ExpensePaymentMode = (typeof EXPENSE_PAYMENT_MODES)[number];
 
@@ -219,6 +230,53 @@ export interface Expense {
   paymentMode: ExpensePaymentMode | null;
   addedBy?: string | null;
   createdAt: string;
+}
+
+export interface PeriodTotals {
+  /** Orders that weren't cancelled. */
+  orders: number;
+  /** Their total, including bills that are still open. */
+  revenue: number;
+  completed: number;
+  cancelled: number;
+  discount: number;
+  /** Minutes from order to handover or payment. */
+  avgMinutes: number | null;
+  /** Different phone numbers given on orders. */
+  customers: number;
+  expenses: number;
+}
+
+/** GET /reports/overview: one period against the period of the same length before it. */
+export interface Overview {
+  bucket: "hour" | "day";
+  current: PeriodTotals;
+  previous: PeriodTotals & {
+    from: string;
+    to: string;
+    /** The period is still running, so the one before is cut at the same point in time. */
+    partial: boolean;
+  };
+  /** `key` is "00".."23" or a date. `previous` is null past the point the earlier period was cut. */
+  series: { key: string; revenue: number; orders: number; previous: number | null }[];
+  /** Orders per hour of day across the whole period, 0 to 23. */
+  byHour: { hour: number; orders: number }[];
+  /** The last six calendar months, oldest first. Doesn't follow the chosen period. */
+  monthly: { month: string; revenue: number; orders: number }[];
+  byType: { type: OrderType; orders: number; revenue: number }[];
+  byPayment: { mode: PaymentMode | null; orders: number; revenue: number }[];
+  topItems: { name: string; qty: number; revenue: number }[];
+  byCategory: { categoryId: number | null; qty: number; revenue: number; avgCookMinutes: number | null }[];
+  /** The restaurant at this moment. Doesn't follow the chosen period. */
+  live: {
+    queued: number;
+    cooking: number;
+    ready: number;
+    awaitingBill: number;
+    openValue: number;
+    tablesOccupied: number;
+    tablesTotal: number;
+  };
 }
 
 export interface ExpenseSummary {
