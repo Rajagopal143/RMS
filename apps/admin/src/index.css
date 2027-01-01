@@ -1,2 +1,39 @@
 @import "../../../packages/ui/src/styles/globals.css";
 @import "../../../packages/shared/src/theme.css";
+
+/*
+ * Billing screen palette: deep blue for action, sky as the accent, on a cool near-white.
+ * Re-points the shared tokens inside .pos only, so every other page keeps its own colours.
+ */
+.pos {
+  --background: #f7f9fc;
+  --foreground: #172b4d;
+  --card-foreground: #172b4d;
+  --primary: #164e85;
+  --muted: #f1f5fa;
+  /* #68778b, one step darker so small text passes contrast on the tinted grounds. */
+  --muted-foreground: #5a697d;
+  --border: #e6ecf3;
+  --input: #d3deea;
+  --ring: #1f86c2;
+  --color-navy: #164e85;
+  --color-royal: #164e85;
+  --color-royal-strong: #103d69;
+  --color-royal-soft: #e9f4ff;
+  --color-teal-bright: #8fd3fb;
+  --color-mist: #edf3f9;
+  color: var(--foreground);
+}
+
+.pos-ground {
+  background:
+    radial-gradient(44rem 26rem at 100% -8%, rgb(53 167 232 / 0.16), transparent 65%),
+    radial-gradient(36rem 24rem at 0% 0%, rgb(233 244 255 / 0.9), transparent 70%),
+    var(--background);
+}
+
+/* Unprefixed only: a -webkit- copy makes the production minifier drop the standard property. */
+.pos-glass {
+  background: rgb(255 255 255 / 0.78);
+  backdrop-filter: blur(18px) saturate(1.3);
+}

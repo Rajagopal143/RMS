@@ -12,6 +12,8 @@ import { api, money, TAG_COLORS, type Category, type MenuItem, type StaffMember 
 import { useBootstrap } from "../lib/session";
 import { cleanAmount, toPaise, toRupees, useApi, useUrlAction } from "../lib/hooks";
 import { confirmAction } from "../lib/confirm";
+import { dishPhoto } from "../lib/dish-photos";
+import { DishImage } from "../components/dish-image";
 import { Chip, ColorDot, EmptyState, FormField, Notice, PageHeader, SearchInput } from "../components/bits";
 
 interface Draft {
@@ -248,6 +250,7 @@ export function MenuPage() {
                     <TableRow key={m.id}>
                       <TableCell data-primary className="font-semibold">
                         <span className={cn("inline-flex items-center gap-2.5", !m.isAvailable && "text-muted-foreground")}>
+                          <DishImage name={m.name} color={category?.color ?? "#8a96b3"} className={cn("h-10 w-13 shrink-0 rounded-lg", !m.isAvailable && "opacity-50 grayscale")} iconClassName="size-4" />
                           <VegMark veg={m.isVeg} /> {m.name}
                         </span>
                       </TableCell>
@@ -293,6 +296,19 @@ export function MenuPage() {
               <FormField label="Name" htmlFor="m-name">
                 <Input id="m-name" autoFocus value={draft.name} onChange={(e) => setDraft({ ...draft, name: e.target.value })} />
               </FormField>
+              <div className="flex items-center gap-3 rounded-xl bg-muted p-2">
+                <DishImage name={draft.name} color={categoryOf(draft.categoryId)?.color ?? "#8a96b3"} className="h-15 w-20 shrink-0 rounded-lg" iconClassName="size-5" />
+                <p className="text-xs text-pretty text-muted-foreground">
+                  {dishPhoto(draft.name) ? (
+                    <>
+                      Billing shows this photo. It is matched by the food's name.
+                      <span className="block">Photo: {dishPhoto(draft.name)!.credit}</span>
+                    </>
+                  ) : (
+                    "There is no photo for this name, so Billing shows a plate in the category's colour."
+                  )}
+                </p>
+              </div>
               <FormField label="Price (₹)" htmlFor="m-price">
                 <Input id="m-price" inputMode="decimal" value={draft.price} onChange={(e) => setDraft({ ...draft, price: cleanAmount(e.target.value) })} />
               </FormField>
