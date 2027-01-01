@@ -1,16 +1,20 @@
 import { useState } from "react";
-import { Pencil, Plus, Trash2 } from "lucide-react";
+import { Pencil, Plus, SearchX, Trash2, UtensilsCrossed } from "lucide-react";
 import { toast } from "sonner";
+import { VegMark } from "@workspace/ui/components/brand";
 import { Button } from "@workspace/ui/components/button";
 import { Input } from "@workspace/ui/components/input";
 import { Switch } from "@workspace/ui/components/switch";
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from "@workspace/ui/components/dialog";
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@workspace/ui/components/table";
 import { cn } from "@workspace/ui/lib/utils";
-import { api, formatMoney, TAG_COLORS, type Category, type MenuItem, type StaffMember } from "@workspace/shared";
+import { api, money, TAG_COLORS, type Category, type MenuItem, type StaffMember } from "@workspace/shared";
 import { useBootstrap } from "../lib/session";
-import { toPaise, toRupees, useApi } from "../lib/hooks";
-import { ColorDot, EmptyState, FormField, PageHeader } from "../components/bits";
+import { cleanAmount, toPaise, toRupees, useApi, useUrlAction } from "../lib/hooks";
+import { confirmAction } from "../lib/confirm";
+import { dishPhoto } from "../lib/dish-photos";
+import { DishImage } from "../components/dish-image";
+import { Chip, ColorDot, EmptyState, FormField, Notice, PageHeader, SearchInput } from "../components/bits";
 
 interface Draft {
   id?: number;
@@ -30,6 +34,8 @@ export function MenuPage() {
   const [draft, setDraft] = useState<Draft | null>(null);
   const [categoryDraft, setCategoryDraft] = useState<CategoryDraft | null>(null);
   const [filter, setFilter] = useState<number | "all">("all");
+  const [query, setQuery] = useState("");
+  const [diet, setDiet] = useState<"all" | "veg" | "nonveg" | "soldout">("all");
   const [busy, setBusy] = useState(false);
 
   const categoryOf = (id: number | null) => categories.find((c) => c.id === id);
@@ -37,6 +43,14 @@ export function MenuPage() {
   const uncategorised = menuItems.filter((m) => m.categoryId === null).length;
   const uncovered = staff ? categories.filter((c) => cooksFor(c.id).length === 0 && menuItems.some((m) => m.categoryId === c.id)) : [];
   const nextColor = TAG_COLORS[categories.length % TAG_COLORS.length]!;
+
+  const blank = (): Draft => ({ name: "", price: "", isVeg: true, isAvailable: true, categoryId: filter === "all" ? (categories[0]?.id ?? null) : filter });
+  useUrlAction("new", () => setDraft(blank()));
+  useUrlAction("q", (q) => {
+    setFilter("all");
+    setDiet("all");
+    setQuery(q);
+  });
 
   function edit(m: MenuItem) {
     setDraft({
@@ -82,7 +96,7 @@ export function MenuPage() {
   }
 
   async function remove(m: MenuItem) {
-    if (!confirm(`Delete ${m.name} from the menu?`)) return;
+    if (!(await confirmAction({ title: `Delete ${m.name}?`, description: "It leaves the menu for good. Past orders keep it. If it's only sold out, turn Available off instead.", confirmLabel: "Delete food", destructive: true }))) return;
     await api(`/menu-items/${m.id}`, { method: "DELETE" }).catch((e) => toast.error(e.message));
     await reload();
   }
@@ -107,49 +121,55 @@ export function MenuPage() {
   async function removeCategory(c: Category) {
     const count = menuItems.filter((m) => m.categoryId === c.id).length;
     const warning = count ? ` ${count} ${count === 1 ? "food" : "foods"} will have no category and won't reach any cook.` : "";
-    if (!confirm(`Delete the ${c.name} category?${warning}`)) return;
+    if (!(await confirmAction({ title: `Delete the ${c.name} category?`, description: `It is taken off every cook and kitchen printer.${warning}`, confirmLabel: "Delete category", destructive: true }))) return;
     await api(`/categories/${c.id}`, { method: "DELETE" }).catch((e) => toast.error(e.message));
     if (filter === c.id) setFilter("all");
     await reload();
   }
 
-  const rows = menuItems.filter((m) => filter === "all" || m.categoryId === filter);
+  const rows = menuItems.filter(
+    (m) =>
+      (filter === "all" || m.categoryId === filter) &&
+      (diet === "all" || (diet === "soldout" ? !m.isAvailable : m.isVeg === (diet === "veg"))) &&
+      m.name.toLowerCase().includes(query.trim().toLowerCase()),
+  );
+  const narrowed = query.trim() !== "" || diet !== "all";
 
   return (
-    <div className="max-w-6xl">
+    <div>
       <PageHeader
         title="Menu"
         description="Your foods and prices. Each food's category decides which cooks see it on their kitchen screen."
         actions={
-          <Button onClick={() => setDraft({ name: "", price: "", isVeg: true, isAvailable: true, categoryId: filter === "all" ? (categories[0]?.id ?? null) : filter })}>
+          <Button onClick={() => setDraft(blank())}>
             <Plus /> Add food
           </Button>
         }
       />
       {uncovered.length > 0 && (
-        <p className="mb-4 rounded-md bg-chili/10 px-3 py-2 text-sm text-chili">
+        <Notice tone="danger">
           <b>No cook sees {uncovered.map((c) => c.name).join(", ")}.</b> Orders with these foods won't reach the kitchen. Give a cook{" "}
           {uncovered.length === 1 ? "this category" : "these categories"} in{" "}
           <a href="#/staff" className="font-semibold underline">
             Staff logins
           </a>
           , or move the foods to a category a cook has.
-        </p>
+        </Notice>
       )}
       {uncategorised > 0 && (
-        <p className="mb-4 rounded-md bg-turmeric-soft px-3 py-2 text-sm">
+        <Notice tone="warning">
           {uncategorised} {uncategorised === 1 ? "food has" : "foods have"} no category, so no cook will see {uncategorised === 1 ? "it" : "them"}. Edit {uncategorised === 1 ? "it" : "them"} to pick a category.
-        </p>
+        </Notice>
       )}
 
-      <div className="grid grid-cols-[minmax(0,1fr)] gap-6 lg:grid-cols-[240px_1fr]">
-        <aside>
-          <p className="mb-2 text-xs font-semibold uppercase tracking-wider text-muted-foreground">Categories</p>
+      <div className="grid grid-cols-[minmax(0,1fr)] items-start gap-6 lg:grid-cols-[256px_minmax(0,1fr)]">
+        <aside className="panel p-3 lg:sticky lg:top-22">
+          <p className="px-2 pt-1 pb-2 text-sm font-semibold">Categories</p>
           <button
             onClick={() => setFilter("all")}
-            className={cn("mb-0.5 w-full rounded-md px-2 py-1.5 text-left text-sm", filter === "all" ? "bg-ink text-white" : "hover:bg-muted")}
+            className={cn("mb-0.5 flex min-h-10 w-full items-center justify-between rounded-xl px-3 text-left text-sm transition-colors", filter === "all" ? "bg-navy font-semibold text-white" : "hover:bg-muted")}
           >
-            All foods ({menuItems.length})
+            All foods <span className="tabular opacity-70">{menuItems.length}</span>
           </button>
           {categories.map((c) => {
             const cooks = cooksFor(c.id);
@@ -157,21 +177,22 @@ export function MenuPage() {
               <div key={c.id} className="group flex items-center">
                 <button
                   onClick={() => setFilter(c.id)}
-                  className={cn("min-w-0 flex-1 rounded-md px-2 py-1.5 text-left text-sm", filter === c.id ? "bg-ink text-white" : "hover:bg-muted")}
+                  className={cn("min-w-0 flex-1 rounded-xl px-3 py-2 text-left text-sm transition-colors", filter === c.id ? "bg-navy text-white" : "hover:bg-muted")}
                 >
                   <span className="flex items-center gap-2">
                     <ColorDot color={c.color} />
-                    <span className="truncate">{c.name}</span>
+                    <span className="flex-1 truncate font-medium">{c.name}</span>
+                    <span className="tabular opacity-70">{menuItems.filter((m) => m.categoryId === c.id).length}</span>
                   </span>
-                  <span className={cn("block pl-4.5 text-xs", filter === c.id ? "text-white/70" : cooks.length ? "text-muted-foreground" : "font-semibold text-chili")}>
+                  <span className={cn("block pl-4.5 text-xs", filter === c.id ? "text-white/70" : cooks.length ? "text-muted-foreground" : "font-semibold text-danger-ink")}>
                     {staff && (cooks.length ? cooks.map((s) => s.name).join(", ") : "No cook assigned")}
                   </span>
                 </button>
-                <div className="invisible flex group-hover:visible">
-                  <button onClick={() => setCategoryDraft({ id: c.id, name: c.name, color: c.color })} className="p-1 text-muted-foreground hover:text-foreground" aria-label={`Edit ${c.name}`}>
+                <div className="flex transition-opacity group-focus-within:opacity-100 group-hover:opacity-100 [@media(hover:hover)]:opacity-0">
+                  <button onClick={() => setCategoryDraft({ id: c.id, name: c.name, color: c.color })} className="rounded-lg p-2 text-muted-foreground hover:bg-muted hover:text-foreground" aria-label={`Edit ${c.name}`}>
                     <Pencil className="size-3.5" />
                   </button>
-                  <button onClick={() => removeCategory(c)} className="p-1 text-muted-foreground hover:text-chili" aria-label={`Delete ${c.name}`}>
+                  <button onClick={() => removeCategory(c)} className="rounded-lg p-2 text-muted-foreground hover:bg-danger-soft hover:text-danger-ink" aria-label={`Delete ${c.name}`}>
                     <Trash2 className="size-3.5" />
                   </button>
                 </div>
@@ -181,20 +202,38 @@ export function MenuPage() {
           <Button size="sm" variant="outline" className="mt-3 w-full" onClick={() => setCategoryDraft({ name: "", color: nextColor })}>
             <Plus /> New category
           </Button>
-          <p className="mt-3 text-xs text-muted-foreground">
-            Give cooks their categories in <a href="#/staff" className="underline">Staff logins</a>.
+          <p className="mt-3 px-2 pb-1 text-xs text-muted-foreground">
+            Give cooks their categories in <a href="#/staff" className="underline">Staff</a>.
           </p>
         </aside>
 
         {categories.length === 0 ? (
-          <EmptyState title="Start with a category" action={<Button onClick={() => setCategoryDraft({ name: "", color: nextColor })}>New category</Button>}>
+          <EmptyState title="Start with a category" icon={UtensilsCrossed} action={<Button onClick={() => setCategoryDraft({ name: "", color: nextColor })}>New category</Button>}>
             Make a category for each kind of food your kitchen cooks, like Chinese, Tandoor or Juices. Then add foods to it.
           </EmptyState>
-        ) : rows.length === 0 ? (
-          <EmptyState title="No foods here yet">Add a food with its price and category.</EmptyState>
         ) : (
-          <div className="rounded-lg border bg-card">
-            <Table>
+          <div className="min-w-0">
+          <div className="mb-4 flex flex-wrap items-center gap-2">
+            <SearchInput className="w-full sm:w-72" placeholder="Search foods" value={query} onChange={(e) => setQuery(e.target.value)} />
+            <div className="flex flex-wrap gap-1.5">
+              {(["all", "veg", "nonveg", "soldout"] as const).map((d) => (
+                <Chip key={d} on={diet === d} onClick={() => setDiet(d)}>
+                  {d === "all" ? "All" : d === "soldout" ? "Sold out" : <><VegMark veg={d === "veg"} className="bg-white" /> {d === "veg" ? "Veg" : "Non-veg"}</>}
+                </Chip>
+              ))}
+            </div>
+          </div>
+          {rows.length === 0 ? (
+            narrowed ? (
+              <EmptyState title="No foods match" icon={SearchX} action={<Button variant="outline" onClick={() => { setQuery(""); setDiet("all"); }}>Clear filters</Button>}>
+                Try a different search, or clear the filters.
+              </EmptyState>
+            ) : (
+              <EmptyState title="No foods here yet" icon={UtensilsCrossed} action={<Button onClick={() => setDraft(blank())}>Add food</Button>}>Add a food with its price and category.</EmptyState>
+            )
+          ) : (
+          <div className="panel overflow-hidden">
+            <Table className="stack-table">
               <TableHeader>
                 <TableRow>
                   <TableHead>Food</TableHead>
@@ -209,28 +248,30 @@ export function MenuPage() {
                   const category = categoryOf(m.categoryId);
                   return (
                     <TableRow key={m.id}>
-                      <TableCell className="font-medium">
-                        <span className={cn("mr-2 inline-block size-2 rounded-full", m.isVeg ? "bg-basil" : "bg-chili")} title={m.isVeg ? "Veg" : "Non-veg"} />
-                        {m.name}
+                      <TableCell data-primary className="font-semibold">
+                        <span className={cn("inline-flex items-center gap-2.5", !m.isAvailable && "text-muted-foreground")}>
+                          <DishImage name={m.name} color={category?.color ?? "#8a96b3"} className={cn("h-10 w-13 shrink-0 rounded-lg", !m.isAvailable && "opacity-50 grayscale")} iconClassName="size-4" />
+                          <VegMark veg={m.isVeg} /> {m.name}
+                        </span>
                       </TableCell>
-                      <TableCell>
+                      <TableCell data-label="Category">
                         {category ? (
                           <span className="inline-flex items-center gap-1.5">
                             <ColorDot color={category.color} /> {category.name}
                           </span>
                         ) : (
-                          <span className="font-semibold text-chili">No category</span>
+                          <span className="font-semibold text-danger-ink">No category</span>
                         )}
                       </TableCell>
-                      <TableCell className="tabular text-right">{formatMoney(m.price)}</TableCell>
-                      <TableCell>
+                      <TableCell data-label="Price" className="tabular text-right">{money(m.price)}</TableCell>
+                      <TableCell data-label="Available">
                         <Switch checked={m.isAvailable} onCheckedChange={() => toggleAvailable(m)} aria-label={`${m.name} available`} />
                       </TableCell>
                       <TableCell className="text-right">
                         <Button size="icon" variant="ghost" className="size-8" onClick={() => edit(m)} aria-label={`Edit ${m.name}`}>
                           <Pencil className="size-4" />
                         </Button>
-                        <Button size="icon" variant="ghost" className="size-8 text-chili" onClick={() => remove(m)} aria-label={`Delete ${m.name}`}>
+                        <Button size="icon" variant="ghost" className="size-8 text-danger-ink" onClick={() => remove(m)} aria-label={`Delete ${m.name}`}>
                           <Trash2 className="size-4" />
                         </Button>
                       </TableCell>
@@ -239,6 +280,8 @@ export function MenuPage() {
                 })}
               </TableBody>
             </Table>
+          </div>
+          )}
           </div>
         )}
       </div>
@@ -253,29 +296,34 @@ export function MenuPage() {
               <FormField label="Name" htmlFor="m-name">
                 <Input id="m-name" autoFocus value={draft.name} onChange={(e) => setDraft({ ...draft, name: e.target.value })} />
               </FormField>
+              <div className="flex items-center gap-3 rounded-xl bg-muted p-2">
+                <DishImage name={draft.name} color={categoryOf(draft.categoryId)?.color ?? "#8a96b3"} className="h-15 w-20 shrink-0 rounded-lg" iconClassName="size-5" />
+                <p className="text-xs text-pretty text-muted-foreground">
+                  {dishPhoto(draft.name) ? (
+                    <>
+                      Billing shows this photo. It is matched by the food's name.
+                      <span className="block">Photo: {dishPhoto(draft.name)!.credit}</span>
+                    </>
+                  ) : (
+                    "There is no photo for this name, so Billing shows a plate in the category's colour."
+                  )}
+                </p>
+              </div>
               <FormField label="Price (₹)" htmlFor="m-price">
-                <Input id="m-price" inputMode="decimal" value={draft.price} onChange={(e) => setDraft({ ...draft, price: e.target.value.replace(/[^\d.]/g, "") })} />
+                <Input id="m-price" inputMode="decimal" value={draft.price} onChange={(e) => setDraft({ ...draft, price: cleanAmount(e.target.value) })} />
               </FormField>
               <FormField label="Category" hint="Cooks assigned to this category get this food on their screen when it's ordered.">
                 <div className="flex flex-wrap gap-1.5">
                   {categories.map((c) => (
-                    <button
-                      key={c.id}
-                      type="button"
-                      onClick={() => setDraft({ ...draft, categoryId: c.id })}
-                      className={cn(
-                        "inline-flex items-center gap-1.5 rounded-full border px-3 py-1 text-sm",
-                        draft.categoryId === c.id ? "border-ink bg-ink text-white" : "bg-card hover:border-ink/40",
-                      )}
-                    >
+                    <Chip key={c.id} on={draft.categoryId === c.id} onClick={() => setDraft({ ...draft, categoryId: c.id })}>
                       <ColorDot color={c.color} />
                       {c.name}
-                    </button>
+                    </Chip>
                   ))}
                   <button
                     type="button"
                     onClick={() => setCategoryDraft({ name: "", color: nextColor })}
-                    className="rounded-full border border-dashed px-3 py-1 text-sm text-muted-foreground hover:text-foreground"
+                    className="min-h-9 rounded-full border border-dashed border-input px-3.5 py-1 text-sm sm:min-h-8 text-muted-foreground hover:text-foreground"
                   >
                     + New category
                   </button>
@@ -321,13 +369,13 @@ export function MenuPage() {
                 />
               </FormField>
               <FormField label="Colour" hint="Shown on tickets and kitchen screens.">
-                <div className="flex gap-2">
+                <div className="flex flex-wrap gap-2.5">
                   {TAG_COLORS.map((c) => (
                     <button
                       key={c}
                       type="button"
                       onClick={() => setCategoryDraft({ ...categoryDraft, color: c })}
-                      className={cn("size-7 rounded-full ring-offset-2", categoryDraft.color === c && "ring-2 ring-ink")}
+                      className={cn("size-8 rounded-full ring-offset-2 transition-transform hover:scale-110", categoryDraft.color === c && "ring-2 ring-navy")}
                       style={{ background: c }}
                       aria-label={`Colour ${c}`}
                     />

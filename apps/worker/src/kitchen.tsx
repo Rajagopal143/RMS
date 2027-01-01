@@ -1,9 +1,11 @@
 import { useCallback, useEffect, useRef, useState, type ReactNode } from "react";
-import { Check, Flame } from "lucide-react";
+import { Check, ChefHat, Flame, Play, StickyNote, Timer } from "lucide-react";
+import { AnimatePresence, motion } from "@workspace/ui/components/motion";
 import { cn } from "@workspace/ui/lib/utils";
 import { api, ORDER_TYPE_LABEL, subscribeRealtime, type Order, type OrderItem } from "@workspace/shared";
 import { alertUser } from "./alerts";
-import { Topbar, useNow } from "./topbar";
+import { ErrorBar, Topbar } from "./topbar";
+import { useNow } from "./use-now";
 import type { Workspace } from "./app";
 
 const LATE_AFTER_MIN = 15;
@@ -94,95 +96,126 @@ export function KitchenScreen({
 
   const dishes = tickets?.reduce((n, t) => n + t.items.reduce((q, i) => q + i.qty, 0), 0) ?? 0;
 
-  return (
-    <div className="min-h-svh bg-[#1d2126]" style={{ ["--ticket-accent" as string]: color }}>
-      <Topbar ws={ws} title={title} color={color} live={live} count={tickets ? `${tickets.length} tickets · ${dishes} to cook` : ""} switcher={switcher} />
-      {error && <p className="bg-chili px-5 py-2 text-sm text-white">{error}</p>}
+  // How many of each food are waiting across all tickets, so a cook can batch them.
+  const batch = new Map<string, number>();
+  for (const i of tickets?.flatMap((t) => t.items) ?? []) batch.set(i.name, (batch.get(i.name) ?? 0) + i.qty);
 
-      {/* The rail the tickets hang from. */}
-      <div className="h-2.5 bg-gradient-to-b from-[#b9bec4] to-[#6b7178] shadow-[0_3px_6px_rgb(0_0_0/0.5)]" />
+  return (
+    <div className="navy-ground min-h-svh bg-fixed" style={{ ["--ticket-accent" as string]: color }}>
+      <Topbar ws={ws} title={title} color={color} live={live} count={tickets ? `${tickets.length} ${tickets.length === 1 ? "ticket" : "tickets"} · ${dishes} to cook` : ""} switcher={switcher} />
+      {error && <ErrorBar>{error}</ErrorBar>}
+
+      {!tickets && !error && (
+        <div className="grid grid-cols-[repeat(auto-fill,minmax(min(100%,270px),1fr))] gap-5 p-4 sm:p-6" role="status" aria-label="Loading tickets">
+          {[0, 1, 2].map((n) => (
+            <div key={n} className="h-64 animate-pulse rounded-2xl bg-white/8" />
+          ))}
+        </div>
+      )}
+
+      {batch.size > 1 && (
+        <ul aria-label="Total to cook" className="scrollbar-none flex gap-2 overflow-x-auto px-4 pt-4 sm:px-6">
+          {[...batch]
+            .sort((a, b) => b[1] - a[1])
+            .map(([name, qty]) => (
+              <li key={name} className="shrink-0 rounded-full border border-white/12 bg-white/6 px-3.5 py-1.5 text-sm text-white/85">
+                <b className="tabular mr-1 text-white">{qty}×</b> {name}
+              </li>
+            ))}
+        </ul>
+      )}
 
       {tickets && tickets.length === 0 && (
-        <div className="grid place-items-center px-6 py-24 text-center text-white/70">
-          <p className="font-display text-4xl font-semibold text-white">Rail's clear</p>
+        <div className="grid place-items-center px-6 py-20 text-center text-white/75">
+          <span className="mb-5 grid size-16 place-items-center rounded-2xl border border-white/10 bg-white/8 text-teal-bright">
+            <ChefHat className="size-7" />
+          </span>
+          <p className="text-3xl font-bold text-white">All caught up</p>
           <p className="mt-2 max-w-sm">Your foods appear here the moment a waiter sends them or a bill is made.</p>
-          <p className="mt-6 max-w-sm rounded-md bg-white/5 px-4 py-3 text-sm">
+          <p className="mt-6 max-w-md rounded-xl border border-white/10 bg-white/5 px-5 py-4 text-sm leading-6">
             Signed in as <b className="text-white">{ws.user.email}</b>
             {ws.user.restaurant?.name && ` at ${ws.user.restaurant.name}`}.<br />
             Cooking: <b className="text-white">{watching || "no categories"}</b>.
             {!categoryId && " Only foods in these categories show here. Wrong list? Ask your manager to update your login."}
-            {!live && <><br /><span className="text-chili">Not connected. Check the server address and Wi-Fi.</span></>}
+            {!live && (
+              <>
+                <br />
+                <span className="font-semibold text-[#ffb4b9]">Not connected. Check the server address and Wi-Fi.</span>
+              </>
+            )}
           </p>
         </div>
       )}
 
-      <div className="grid grid-cols-[repeat(auto-fill,minmax(260px,1fr))] items-start gap-x-5 gap-y-8 px-4 pb-10 pt-6 sm:px-5">
-        {tickets?.map((t, index) => {
-          const minutes = Math.max(0, Math.floor((now - new Date(t.createdAt).getTime()) / 60000));
-          const late = minutes >= LATE_AFTER_MIN;
-          return (
-            <div key={t.id} className="ticket-clip relative">
-              <article className="ticket px-4 pt-3">
-                <div className="flex items-baseline justify-between">
-                  <span className="text-2xl font-bold">{t.tableNo ? `Table ${t.tableNo}` : `#${t.orderNo}`}</span>
-                  <span className={cn("rounded px-1.5 text-sm font-semibold", late ? "bg-chili text-white" : "text-muted-foreground")}>{minutes} min</span>
+      <div className="grid grid-cols-[repeat(auto-fill,minmax(min(100%,270px),1fr))] items-start gap-5 p-4 pb-12 sm:p-6">
+        <AnimatePresence initial={false} mode="popLayout">
+          {tickets?.map((t, index) => {
+            const minutes = Math.max(0, Math.floor((now - new Date(t.createdAt).getTime()) / 60000));
+            const late = minutes >= LATE_AFTER_MIN;
+            return (
+              <motion.article key={t.id} layout="position" exit={{ opacity: 0, scale: 0.96 }} className="ticket px-4 pt-3.5">
+                <div className="flex items-center justify-between gap-2">
+                  <h2 className="truncate text-2xl font-bold">{t.tableNo ? `Table ${t.tableNo}` : `#${t.orderNo}`}</h2>
+                  <span className={cn("tabular inline-flex shrink-0 items-center gap-1 rounded-full px-2.5 py-1 text-sm font-semibold", late ? "bg-danger text-white" : "bg-mist text-foreground")}>
+                    <Timer className="size-3.5" /> {minutes} min
+                  </span>
                 </div>
-                <div className="flex items-center justify-between text-xs uppercase tracking-wider text-muted-foreground">
+                <div className="mt-0.5 flex min-h-6 items-center justify-between text-sm text-muted-foreground">
                   <span>
                     {ORDER_TYPE_LABEL[t.type]} · #{t.orderNo}
                   </span>
-                  {index === 0 && <span className="rounded bg-ink px-1.5 py-0.5 font-bold text-white">Next up</span>}
+                  {index === 0 && <span className="rounded-full bg-navy px-2.5 py-0.5 text-xs font-semibold text-white">Next up</span>}
                 </div>
-                <hr className="ticket-rule my-2.5" />
-                <ul className="space-y-2 pb-2">
+                {t.notes && (
+                  <p className="mt-2 flex gap-2 rounded-lg bg-warning-soft px-3 py-2 text-sm font-semibold text-warning-ink">
+                    <StickyNote className="mt-0.5 size-4 shrink-0" /> {t.notes}
+                  </p>
+                )}
+                <hr className="ticket-rule my-3" />
+                <ul className="space-y-2.5 pb-2">
                   {t.items.map((i) => {
                     const cooking = i.status === "cooking";
                     return (
                       <li
                         key={i.id}
-                        className={cn("rounded-md border-2 p-2.5", cooking ? "border-turmeric bg-turmeric-soft" : "border-transparent bg-steel/60", fresh.has(i.id) && "ticket-new")}
+                        className={cn("rounded-xl border-2 p-3 transition-colors", cooking ? "border-warning bg-warning-soft" : "border-transparent bg-muted", fresh.has(i.id) && "ticket-new")}
                       >
                         <div className="flex items-start gap-2.5">
                           {multiCategory && <span className="mt-2 size-2.5 shrink-0 rounded-full" style={{ background: categoryColor(i.categoryId) }} />}
-                          <span className="text-xl font-bold leading-6">{i.qty}×</span>
+                          <span className="tabular text-xl leading-6 font-bold">{i.qty}×</span>
                           <span className="min-w-0 flex-1">
-                            <span className="block text-base font-semibold leading-6">{i.name}</span>
-                            {i.notes && <span className="block text-sm font-semibold text-chili">› {i.notes}</span>}
-                            {i.round > 1 && <span className="text-[11px] font-bold uppercase tracking-wider text-muted-foreground">Added · round {i.round}</span>}
+                            <span className="block text-base leading-6 font-semibold">{i.name}</span>
+                            {i.notes && <span className="block text-sm font-semibold text-danger-ink">{i.notes}</span>}
+                            {i.round > 1 && <span className="text-xs font-medium text-muted-foreground">Added in round {i.round}</span>}
                           </span>
                         </div>
-                        <div className="mt-2 flex items-center gap-2 font-sans">
+                        <div className="mt-3 flex items-center gap-2">
                           {cooking && (
-                            <span className="inline-flex items-center gap-1 text-sm font-semibold text-ink">
-                              <Flame className="size-4 text-turmeric" /> In progress
+                            <span className="inline-flex items-center gap-1.5 text-sm font-semibold text-warning-ink">
+                              <Flame className="size-4" /> In progress
                             </span>
                           )}
                           <button
                             onClick={() => advance(i)}
                             disabled={busy.has(i.id)}
+                            aria-label={`${cooking ? "Done" : "Start"}: ${i.qty} ${i.name}`}
                             className={cn(
-                              "ml-auto inline-flex items-center gap-1.5 rounded-md px-4 py-2 text-sm font-semibold disabled:opacity-50",
-                              cooking ? "bg-basil text-white" : "bg-ink text-white",
+                              "ml-auto inline-flex min-h-11 items-center justify-center gap-2 rounded-lg px-5 text-sm font-semibold text-white transition active:scale-[0.97] disabled:opacity-50",
+                              cooking ? "bg-success-ink hover:bg-[#075f41]" : "bg-royal hover:bg-royal-strong",
                             )}
                           >
-                            {cooking ? (
-                              <>
-                                <Check className="size-4" /> Done
-                              </>
-                            ) : (
-                              "Start"
-                            )}
+                            {cooking ? <Check className="size-4" /> : <Play className="size-3.5 fill-current" />}
+                            {cooking ? "Done" : "Start"}
                           </button>
                         </div>
                       </li>
                     );
                   })}
                 </ul>
-                {t.notes && <p className="mb-2 text-sm">Note: {t.notes}</p>}
-              </article>
-            </div>
-          );
-        })}
+              </motion.article>
+            );
+          })}
+        </AnimatePresence>
       </div>
     </div>
   );

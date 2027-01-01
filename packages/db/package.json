@@ -10,7 +10,8 @@
     "db:push": "drizzle-kit push",
     "db:studio": "drizzle-kit studio",
     "check-types": "tsc --noEmit",
-    "db:seed": "tsx src/seed.ts"
+    "db:seed": "tsx src/seed.ts",
+    "db:seed-demo-menu": "tsx src/seed-demo-menu.ts"
   },
   "dependencies": {
     "dotenv": "^16.5.0",

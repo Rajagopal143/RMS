@@ -1,14 +1,15 @@
 import { useState } from "react";
-import { Pencil, Plus } from "lucide-react";
+import { CalendarDays, CreditCard, Pencil, Plus, UsersRound } from "lucide-react";
 import { toast } from "sonner";
 import { Button } from "@workspace/ui/components/button";
 import { Input } from "@workspace/ui/components/input";
 import { Switch } from "@workspace/ui/components/switch";
 import { Dialog, DialogContent, DialogFooter, DialogHeader, DialogTitle } from "@workspace/ui/components/dialog";
+import { Stagger, StaggerItem } from "@workspace/ui/components/motion";
 import { cn } from "@workspace/ui/lib/utils";
-import { api, formatMoney, type Plan } from "@workspace/shared";
-import { toPaise, toRupees, useApi } from "../../lib/hooks";
-import { ErrorNote, FormField, PageHeader } from "../../components/bits";
+import { api, money, type Plan } from "@workspace/shared";
+import { cleanAmount, toPaise, toRupees, useApi, useUrlAction } from "../../lib/hooks";
+import { CardsSkeleton, EmptyState, ErrorNote, FormField, PageHeader, Pill } from "../../components/bits";
 
 interface Draft {
   id?: number;
@@ -20,9 +21,11 @@ interface Draft {
 }
 
 export function PlansPage() {
-  const { data: plans, error, reload } = useApi<Plan[]>("/platform/plans");
+  const { data: plans, error, loading, reload } = useApi<Plan[]>("/platform/plans");
   const [draft, setDraft] = useState<Draft | null>(null);
   const [busy, setBusy] = useState(false);
+  const blank: Draft = { name: "", price: "", durationDays: "30", maxStaff: "10", isActive: true };
+  useUrlAction("new", () => setDraft(blank));
 
   async function save() {
     if (!draft) return;
@@ -48,40 +51,50 @@ export function PlansPage() {
   }
 
   return (
-    <div className="max-w-5xl">
+    <div>
       <PageHeader
         title="Subscription plans"
         description="What restaurants pay you. Changing a plan's price only affects new periods."
         actions={
-          <Button onClick={() => setDraft({ name: "", price: "", durationDays: "30", maxStaff: "10", isActive: true })}>
+          <Button onClick={() => setDraft(blank)}>
             <Plus /> Add plan
           </Button>
         }
       />
-      {error && <ErrorNote>{error}</ErrorNote>}
-      <div className="grid gap-4 md:grid-cols-3">
+      {error && <ErrorNote onRetry={() => void reload()}>{error}</ErrorNote>}
+      {!plans && loading && <CardsSkeleton count={3} className="h-56" />}
+      {plans?.length === 0 && (
+        <EmptyState title="No plans yet" icon={CreditCard} action={<Button onClick={() => setDraft(blank)}>Add plan</Button>}>
+          Restaurants need a plan before you can add them.
+        </EmptyState>
+      )}
+      <Stagger className="grid gap-4 sm:grid-cols-2 xl:grid-cols-3">
         {(plans ?? []).map((p) => (
-          <div key={p.id} className={cn("ticket px-5 pb-6 pt-4", !p.isActive && "opacity-50")} style={{ ["--ticket-accent" as string]: "var(--color-turmeric)" }}>
+          <StaggerItem key={p.id} className={cn("glass-card flex flex-col p-6", !p.isActive && "opacity-70")}>
             <div className="flex items-start justify-between">
-              <p className="font-display text-2xl font-semibold">{p.name}</p>
+              <h2 className="text-lg font-semibold">{p.name}</h2>
               <Button
-                size="icon"
+                size="icon-sm"
                 variant="ghost"
-                className="size-8"
                 aria-label={`Edit ${p.name}`}
                 onClick={() => setDraft({ id: p.id, name: p.name, price: toRupees(p.price), durationDays: String(p.durationDays), maxStaff: String(p.maxStaff), isActive: p.isActive })}
               >
-                <Pencil className="size-4" />
+                <Pencil />
               </Button>
             </div>
-            <p className="mt-2 text-3xl font-bold">{formatMoney(p.price)}</p>
-            <p className="text-sm text-muted-foreground">for {p.durationDays} days</p>
-            <hr className="ticket-rule my-3" />
-            <p className="text-sm">Up to {p.maxStaff} staff logins</p>
-            {!p.isActive && <p className="mt-1 text-xs text-chili">Hidden from new sign-ups</p>}
-          </div>
+            <p className="mt-3 text-3xl font-bold tracking-tight">{money(p.price)}</p>
+            <ul className="mt-5 space-y-2.5 border-t pt-5 text-sm">
+              <li className="flex items-center gap-3">
+                <CalendarDays className="size-4 text-teal" /> {p.durationDays} days
+              </li>
+              <li className="flex items-center gap-3">
+                <UsersRound className="size-4 text-teal" /> Up to {p.maxStaff} staff logins
+              </li>
+            </ul>
+            {!p.isActive && <Pill className="mt-4 bg-mist text-muted-foreground">Not offered to new restaurants</Pill>}
+          </StaggerItem>
         ))}
-      </div>
+      </Stagger>
 
       <Dialog open={!!draft} onOpenChange={(o) => !o && setDraft(null)}>
         <DialogContent>
@@ -95,7 +108,7 @@ export function PlansPage() {
               </FormField>
               <div className="grid grid-cols-3 gap-3">
                 <FormField label="Price (₹)" htmlFor="pl-price">
-                  <Input id="pl-price" inputMode="decimal" value={draft.price} onChange={(e) => setDraft({ ...draft, price: e.target.value.replace(/[^\d.]/g, "") })} />
+                  <Input id="pl-price" inputMode="decimal" value={draft.price} onChange={(e) => setDraft({ ...draft, price: cleanAmount(e.target.value) })} />
                 </FormField>
                 <FormField label="Days" htmlFor="pl-days">
                   <Input id="pl-days" inputMode="numeric" value={draft.durationDays} onChange={(e) => setDraft({ ...draft, durationDays: e.target.value.replace(/\D/g, "") })} />

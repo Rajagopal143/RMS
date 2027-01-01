@@ -1,20 +1,27 @@
-import { HashRouter, Navigate, Outlet, Route, Routes } from "react-router";
+import { lazy, Suspense } from "react";
+import { HashRouter, Navigate, Outlet, Route, Routes, useLocation } from "react-router";
 import { Toaster } from "@workspace/ui/components/sonner";
 import { BootstrapProvider, SessionProvider, useSession } from "./lib/session";
+import { MotionRoot } from "@workspace/ui/components/motion";
+import { Logo } from "@workspace/ui/components/brand";
 import { AppShell } from "./components/app-shell";
+import { ConfirmHost } from "./components/confirm-host";
 import { LoginPage } from "./pages/login";
 import { PosPage } from "./pages/pos";
 import { OrdersPage } from "./pages/orders";
-import { DashboardPage } from "./pages/dashboard";
-import { MenuPage } from "./pages/menu";
-import { PrintersPage } from "./pages/printers";
-import { StaffPage } from "./pages/staff";
-import { SettingsPage } from "./pages/settings";
-import { ExpensesPage } from "./pages/expenses";
 import { TablesPage } from "./pages/tables";
-import { RestaurantsPage } from "./pages/platform/restaurants";
-import { PlansPage } from "./pages/platform/plans";
 import type { Role } from "@workspace/shared";
+
+// Service pages load with the app so the counter never waits; the rest load when first opened.
+const WelcomePage = lazy(() => import("./pages/welcome").then((m) => ({ default: m.WelcomePage })));
+const DashboardPage = lazy(() => import("./pages/dashboard").then((m) => ({ default: m.DashboardPage })));
+const MenuPage = lazy(() => import("./pages/menu").then((m) => ({ default: m.MenuPage })));
+const PrintersPage = lazy(() => import("./pages/printers").then((m) => ({ default: m.PrintersPage })));
+const StaffPage = lazy(() => import("./pages/staff").then((m) => ({ default: m.StaffPage })));
+const SettingsPage = lazy(() => import("./pages/settings").then((m) => ({ default: m.SettingsPage })));
+const ExpensesPage = lazy(() => import("./pages/expenses").then((m) => ({ default: m.ExpensesPage })));
+const RestaurantsPage = lazy(() => import("./pages/platform/restaurants").then((m) => ({ default: m.RestaurantsPage })));
+const PlansPage = lazy(() => import("./pages/platform/plans").then((m) => ({ default: m.PlansPage })));
 
 function Guard({ roles }: { roles: Role[] }) {
   const { user } = useSession();
@@ -27,12 +34,27 @@ function Home() {
   const { user } = useSession();
   if (!user) return <Navigate to="/login" replace />;
   if (user.role === "super_admin") return <Navigate to="/platform/restaurants" replace />;
-  return <Navigate to="/pos" replace />;
+  // Owners and managers start with the numbers; cashiers start billing.
+  return <Navigate to={user.role === "cashier" ? "/pos" : "/dashboard"} replace />;
 }
 
 function Routed() {
   const { user, checking } = useSession();
-  if (checking) return <div className="grid min-h-svh place-items-center text-muted-foreground">Loading…</div>;
+  const { pathname } = useLocation();
+  const loading = (
+    <div className="navy-ground grid min-h-svh place-items-center" role="status" aria-label="Loading">
+      <Logo className="size-14 animate-pulse rounded-2xl" />
+    </div>
+  );
+  // Public: shown without waiting for the server or a session.
+  if (pathname === "/welcome") {
+    return (
+      <Suspense fallback={loading}>
+        <WelcomePage />
+      </Suspense>
+    );
+  }
+  if (checking) return loading;
   return (
     <Routes>
       <Route path="/login" element={user ? <Navigate to="/" replace /> : <LoginPage />} />
@@ -73,11 +95,14 @@ function Routed() {
 
 export function App() {
   return (
-    <SessionProvider>
-      <HashRouter>
-        <Routed />
-      </HashRouter>
-      <Toaster position="bottom-right" richColors />
-    </SessionProvider>
+    <MotionRoot>
+      <SessionProvider>
+        <HashRouter>
+          <Routed />
+        </HashRouter>
+        <ConfirmHost />
+        <Toaster theme="light" position="top-right" offset={{ top: 76, right: 20 }} mobileOffset={{ top: 72 }} richColors closeButton />
+      </SessionProvider>
+    </MotionRoot>
   );
 }
